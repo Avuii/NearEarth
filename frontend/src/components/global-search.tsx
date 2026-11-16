@@ -395,7 +395,7 @@ export function GlobalSearch({
         };
 
   return (
-    <div ref={wrapperRef} className="relative hidden min-w-[180px] max-w-[360px] flex-1 lg:block">
+    <div ref={wrapperRef} className="relative min-w-0">
       <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-cyan-300/70" />
 
       <Input
@@ -410,12 +410,12 @@ export function GlobalSearch({
       />
 
       {isOpen && (
-        <div className="absolute left-0 top-14 z-[90] w-[360px] overflow-hidden rounded-2xl border border-white/10 bg-black/95 shadow-[0_24px_80px_rgba(0,0,0,0.7)] backdrop-blur-xl">
+        <div className="absolute top-full z-[90] mt-2 w-full overflow-hidden rounded-2xl border border-white/10 bg-black/95 shadow-[0_24px_80px_rgba(0,0,0,0.7)] backdrop-blur-xl xl:right-0 xl:w-96">
           <div className="border-b border-white/10 px-4 py-3 text-xs text-muted-foreground">
             {isLoading ? labels.loading : labels.placeholder}
           </div>
 
-          <div className="max-h-[460px] overflow-y-auto p-2">
+          <div className="max-h-[min(460px,55dvh)] overflow-y-auto p-2">
             {!hasAnyResults && !isLoading && (
               <div className="flex items-center gap-3 rounded-xl px-3 py-4 text-sm text-muted-foreground">
                 <FileSearch className="h-4 w-4 text-cyan-300" />

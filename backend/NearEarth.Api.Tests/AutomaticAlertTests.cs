@@ -5,6 +5,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NearEarth.Api.Models.Alerts;
+using NearEarth.Api.Models.Dashboard;
 using NearEarth.Api.Models.Nasa;
 using NearEarth.Api.Options;
 using NearEarth.Api.Services;
@@ -129,6 +130,93 @@ public class AutomaticAlertTests : IDisposable
     }
 
     [Fact]
+    public void DailyChecksFollowLocalTimeAndSavingDoesNotReopenTheSameDay()
+    {
+        var store = new AlertSubscriptionStore(SubscriptionsPath);
+        var settings = new EmailAlertSettings { Email = "viewer@example.org" };
+        var saved = store.Save(null, settings)!;
+        var slot = new DateTime(2026, 3, 29, 7, 0, 0, DateTimeKind.Utc);
+        var interval = TimeSpan.FromMinutes(15);
+        Assert.Empty(store.GetDue(slot.AddMinutes(-1), interval));
+        Assert.Single(store.GetDue(slot, interval));
+        store.CompleteCheck(saved, slot, false, null);
+        store.Save(saved.Id, settings);
+        var restored = new AlertSubscriptionStore(SubscriptionsPath);
+        Assert.Empty(restored.GetDue(slot.AddHours(1), interval));
+        Assert.Equal(TimeSpan.FromHours(23), restored.GetNextDelay(slot.AddHours(1), interval));
+    }
+
+    [Fact]
+    public void WeeklyCheckWaitsForTheNextMondayAfterCompleting()
+    {
+        var store = new AlertSubscriptionStore(SubscriptionsPath);
+        var settings = Settings("viewer@example.org");
+        settings.Frequency = "weekly";
+        settings.DeliveryTime = new TimeOnly(9, 0);
+        var saved = store.Save(null, settings)!;
+        var slot = new DateTime(2026, 11, 16, 9, 0, 0, DateTimeKind.Utc);
+        var interval = TimeSpan.FromMinutes(15);
+        Assert.Empty(store.GetDue(slot.AddMinutes(-1), interval));
+        Assert.Single(store.GetDue(slot, interval));
+        store.CompleteCheck(saved, slot, false, null);
+        Assert.Empty(store.GetDue(slot.AddDays(6), interval));
+        Assert.Single(store.GetDue(slot.AddDays(7), interval));
+    }
+
+    [Fact]
+    public void AdditionalFiltersApplyToEveryEnabledRule()
+    {
+        var settings = Settings("viewer@example.org");
+        settings.ObjectQuery = " 123 , apophis";
+        settings.HazardousOnly = true;
+        settings.MaxDistanceLd = 3;
+        settings.MinDiameterMeters = 200;
+        settings.MinVelocityKmS = 15;
+        var dashboard = new DashboardResponse
+        {
+            Objects =
+            [
+                new() { Id = "123", Name = "First", MissDistanceLunar = 3, DiameterAverageMeters = 200,
+                    VelocityKilometersPerSecond = 15, IsPotentiallyHazardous = true },
+                new() { Id = "456", Name = "99942 Apophis", MissDistanceLunar = 2, DiameterAverageMeters = 250,
+                    VelocityKilometersPerSecond = 14, IsPotentiallyHazardous = true },
+                new() { Id = "789", Name = "Another object", MissDistanceLunar = 2, DiameterAverageMeters = 250,
+                    VelocityKilometersPerSecond = 20, IsPotentiallyHazardous = true }
+            ]
+        };
+        Assert.Equal("123", Assert.Single(new AlertEvaluationService().Evaluate(dashboard, settings)).ObjectId);
+    }
+
+    [Fact]
+    public async Task DigestMergesRulesAndSendsMultipleApproachesInOneEmail()
+    {
+        var history = new NotificationHistoryService(HistoryPath);
+        var handler = new StubHandler(async request =>
+        {
+            using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            var body = payload.RootElement.GetProperty("text").GetString();
+            Assert.Contains("First asteroid", body);
+            Assert.Contains("Second asteroid", body);
+            Assert.Contains("Close approach. Large object.", body);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"id\":\"confirmed\"}") };
+        });
+        var settings = Settings("viewer@example.org");
+        var alerts = new List<NeoAlert>
+        {
+            new() { ObjectId = "1", ObjectName = "First asteroid", CloseApproachDate = "2026-11-16", ReasonEn = "Close approach." },
+            new() { ObjectId = "1", ObjectName = "First asteroid", CloseApproachDate = "2026-11-16", ReasonEn = "Large object." },
+            new() { ObjectId = "2", ObjectName = "Second asteroid", CloseApproachDate = "2026-11-16" }
+        };
+        Assert.True((await new NotificationService(Sender(handler), history)
+            .SendDigestAsync(alerts, settings, CancellationToken.None))!.Success);
+        var restored = new NotificationHistoryService(HistoryPath);
+        Assert.Null(await new NotificationService(Sender(handler), restored)
+            .SendDigestAsync(alerts, settings, CancellationToken.None));
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal(2, restored.GetHistory().Count);
+    }
+
+    [Fact]
     public async Task FailedEmailsRemainRetryableAndStatusShowsTheFailure()
     {
         var store = new AlertSubscriptionStore(SubscriptionsPath);
@@ -202,7 +290,8 @@ public class AutomaticAlertTests : IDisposable
     private static EmailAlertSettings Settings(string email) => new()
     {
         Email = email, EnableVeryClose = true, EnableLargeObject = false,
-        EnablePotentiallyHazardous = false, MaxEmailsPerCheck = 1
+        EnablePotentiallyHazardous = false, MaxEmailsPerCheck = 1,
+        DeliveryTime = TimeOnly.MinValue, TimeZoneId = "UTC"
     };
 
     private static EmailNotificationSender Sender(StubHandler handler) => new(new HttpClient(handler),

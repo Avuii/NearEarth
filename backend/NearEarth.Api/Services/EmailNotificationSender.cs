@@ -18,29 +18,44 @@ public class EmailNotificationSender
         _configuration = configuration;
     }
 
-    public async Task<NotificationResult> SendAsync(NeoAlert alert, string toEmail, string language, CancellationToken cancellationToken = default)
+    public Task<NotificationResult> SendAsync(NeoAlert alert, string toEmail, string language, CancellationToken cancellationToken = default)
+        => SendMessageAsync(alert.AlertId, toEmail, language, BuildSubject(alert, language),
+            BuildTextBody(alert, language), BuildHtmlBody(alert, language), cancellationToken);
+
+    public Task<NotificationResult> SendDigestAsync(IReadOnlyList<NeoAlert> alerts, string toEmail, string language,
+        CancellationToken cancellationToken)
+    {
+        var title = language == "pl" ? "NearEarth — zbiorcze alerty o przelotach" : "NearEarth — close approach digest";
+        var text = string.Join("\n\n", alerts.Select(alert => BuildTextBody(alert, language)));
+        var html = string.Join("\n", alerts.Select(alert => BuildHtmlBody(alert, language)));
+        return SendMessageAsync(alerts[0].AlertId, toEmail, language, title, text, html, cancellationToken);
+    }
+
+    private async Task<NotificationResult> SendMessageAsync(string alertId, string toEmail, string language,
+        string subject, string text, string html, CancellationToken cancellationToken)
     {
         var provider = _configuration["Email:Provider"] ?? "Resend";
 
         if (provider.Equals("Smtp", StringComparison.OrdinalIgnoreCase))
         {
-            return await SendWithSmtpAsync(alert, toEmail, language, cancellationToken);
+            return await SendWithSmtpAsync(alertId, toEmail, language, subject, text, html, cancellationToken);
         }
 
         if (provider.Equals("Resend", StringComparison.OrdinalIgnoreCase))
         {
-            return await SendWithResendAsync(alert, toEmail, language, cancellationToken);
+            return await SendWithResendAsync(alertId, toEmail, subject, text, html, cancellationToken);
         }
 
         return new NotificationResult
         {
             Success = false,
-            AlertId = alert.AlertId,
+            AlertId = alertId,
             Message = "Unsupported email provider"
         };
     }
 
-    private async Task<NotificationResult> SendWithSmtpAsync(NeoAlert alert, string toEmail, string language, CancellationToken cancellationToken)
+    private async Task<NotificationResult> SendWithSmtpAsync(string alertId, string toEmail, string language, string subject,
+        string text, string html, CancellationToken cancellationToken)
     {
         var host = _configuration["Email:Smtp:Host"] ?? "smtp.gmail.com";
         var username = _configuration["Email:Smtp:Username"]?.Trim() ?? "";
@@ -50,7 +65,7 @@ public class EmailNotificationSender
         {
             return new NotificationResult
             {
-                AlertId = alert.AlertId,
+                AlertId = alertId,
                 Message = language == "pl" ? "Nie skonfigurowano konta e-mail nadawcy." : "The sender email account has not been configured."
             };
         }
@@ -60,7 +75,7 @@ public class EmailNotificationSender
         {
             return new NotificationResult
             {
-                AlertId = alert.AlertId,
+                AlertId = alertId,
                 Message = language == "pl" ? "Nieprawidłowa konfiguracja serwera poczty." : "Invalid email server configuration."
             };
         }
@@ -70,13 +85,13 @@ public class EmailNotificationSender
             using var message = new MailMessage
             {
                 From = new MailAddress(sender.Address, "NearEarth", Encoding.UTF8),
-                Subject = BuildSubject(alert, language),
+                Subject = subject,
                 SubjectEncoding = Encoding.UTF8,
-                Body = BuildTextBody(alert, language),
+                Body = text,
                 BodyEncoding = Encoding.UTF8
             };
             message.To.Add(new MailAddress(toEmail));
-            message.AlternateViews.Add(AlternateView.CreateAlternateViewFromString(BuildHtmlBody(alert, language), Encoding.UTF8, "text/html"));
+            message.AlternateViews.Add(AlternateView.CreateAlternateViewFromString(html, Encoding.UTF8, "text/html"));
 
             using var client = new SmtpClient(host, port)
             {
@@ -88,7 +103,7 @@ public class EmailNotificationSender
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
             await client.SendMailAsync(message, timeout.Token);
 
-            return new NotificationResult { Success = true, AlertId = alert.AlertId, Message = "Email sent" };
+            return new NotificationResult { Success = true, AlertId = alertId, Message = "Email sent" };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -98,7 +113,7 @@ public class EmailNotificationSender
         {
             return new NotificationResult
             {
-                AlertId = alert.AlertId,
+                AlertId = alertId,
                 Message = language == "pl"
                     ? "Nie udało się wysłać maila. Sprawdź połączenie, adres nadawcy i hasło aplikacji do poczty."
                     : "Could not send email. Check the connection, sender address and email app password."
@@ -106,7 +121,8 @@ public class EmailNotificationSender
         }
     }
 
-    private async Task<NotificationResult> SendWithResendAsync(NeoAlert alert, string toEmail, string language, CancellationToken cancellationToken)
+    private async Task<NotificationResult> SendWithResendAsync(string alertId, string toEmail, string subject,
+        string text, string html, CancellationToken cancellationToken)
     {
         var apiKey = _configuration["Email:ResendApiKey"] ?? "";
         var from = _configuration["Email:From"] ?? "NearEarth <onboarding@resend.dev>";
@@ -116,14 +132,10 @@ public class EmailNotificationSender
             return new NotificationResult
             {
                 Success = false,
-                AlertId = alert.AlertId,
+                AlertId = alertId,
                 Message = "Missing Resend API key"
             };
         }
-
-        var subject = BuildSubject(alert, language);
-        var text = BuildTextBody(alert, language);
-        var html = BuildHtmlBody(alert, language);
 
         var payload = new
         {
@@ -166,7 +178,7 @@ public class EmailNotificationSender
                 return new NotificationResult
                 {
                     Success = false,
-                    AlertId = alert.AlertId,
+                    AlertId = alertId,
                     Message = message
                 };
             }
@@ -178,7 +190,7 @@ public class EmailNotificationSender
                 return new NotificationResult
                 {
                     Success = false,
-                    AlertId = alert.AlertId,
+                    AlertId = alertId,
                     Message = "Email service did not confirm sending the message."
                 };
             }
@@ -186,7 +198,7 @@ public class EmailNotificationSender
             return new NotificationResult
             {
                 Success = true,
-                AlertId = alert.AlertId,
+                AlertId = alertId,
                 Message = "Email sent"
             };
         }
@@ -199,7 +211,7 @@ public class EmailNotificationSender
             return new NotificationResult
             {
                 Success = false,
-                AlertId = alert.AlertId,
+                AlertId = alertId,
                 Message = "Could not contact the email service. Please try again."
             };
         }

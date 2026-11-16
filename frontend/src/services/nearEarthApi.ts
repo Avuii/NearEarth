@@ -14,6 +14,14 @@ export interface EmailAlertSettings {
   startDate?: string;
   days: number;
   maxEmailsPerCheck: number;
+  frequency?: "daily" | "weekly";
+  deliveryTime?: string;
+  timeZoneId?: string;
+  objectQuery?: string | null;
+  hazardousOnly?: boolean;
+  maxDistanceLd?: number | null;
+  minDiameterMeters?: number | null;
+  minVelocityKmS?: number | null;
 }
 
 export interface NeoAlert {

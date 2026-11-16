@@ -35,7 +35,8 @@ public class AlertsController : ControllerBase
 
         if (string.IsNullOrWhiteSpace(startDate))
         {
-            startDate = DateTime.UtcNow.Date.ToString("yyyy-MM-dd");
+            startDate = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId))
+                .ToString("yyyy-MM-dd");
         }
 
         if (!DateTime.TryParse(startDate, out var parsedStartDate))

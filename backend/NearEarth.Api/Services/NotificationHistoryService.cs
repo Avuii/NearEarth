@@ -31,12 +31,16 @@ public class NotificationHistoryService
         }
     }
 
-    public void MarkAsSent(string key, NeoAlert alert)
+    public void MarkAsSent(string key, NeoAlert alert) => MarkAsSent([(key, alert)]);
+
+    public void MarkAsSent(IEnumerable<(string Key, NeoAlert Alert)> deliveries)
     {
         lock (_lock)
         {
-            _sentKeys.Add(key);
-            _history.Add(alert);
+            foreach (var (key, alert) in deliveries)
+            {
+                if (_sentKeys.Add(key)) _history.Add(alert);
+            }
             if (_path != null)
             {
                 AlertStorage.Write(_path, new NotificationHistoryState { SentKeys = _sentKeys.ToList(), History = _history });

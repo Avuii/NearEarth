@@ -215,7 +215,7 @@ export function DashboardPage({
       <section className="mb-12">
         <div className="mb-6 flex flex-col justify-between gap-5 lg:flex-row lg:items-start">
           <div className="min-w-0 flex-1">
-            <h2 className="mb-3 text-4xl font-semibold tracking-tight text-foreground">
+            <h2 className="mb-3 text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
               {t.heroTitle}
             </h2>
             <p className="max-w-2xl leading-relaxed text-muted-foreground">
@@ -223,10 +223,10 @@ export function DashboardPage({
             </p>
           </div>
 
-          <div className="flex w-full flex-nowrap gap-3 sm:w-auto sm:shrink-0">
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:shrink-0 sm:gap-3">
             <Button
               variant="outline"
-              className="min-w-0 flex-1 sm:flex-none sm:whitespace-nowrap"
+              className="h-auto min-h-10 min-w-0 px-2 py-2 sm:px-4"
               onClick={() => loadDashboardData(false)}
               disabled={isRefreshing}
             >
@@ -234,7 +234,7 @@ export function DashboardPage({
               {t.manualSync}
             </Button>
 
-            <Button className="min-w-0 flex-1 sm:flex-none sm:whitespace-nowrap" onClick={onOpenFlybys}>
+            <Button className="h-auto min-h-10 min-w-0 px-2 py-2 sm:px-4" onClick={onOpenFlybys}>
               <Rocket className="h-4 w-4" />
               {t.exploreFlybys}
             </Button>

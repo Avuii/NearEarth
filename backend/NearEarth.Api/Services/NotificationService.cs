@@ -32,6 +32,45 @@ public class NotificationService
         }
     }
 
+    public async Task<NotificationResult?> SendDigestAsync(
+        List<NeoAlert> alerts, EmailAlertSettings settings, CancellationToken cancellationToken,
+        Func<bool>? shouldContinue = null)
+    {
+        await _historyService.DeliveryLock.WaitAsync(cancellationToken);
+        try
+        {
+            var recipient = settings.Email.Trim().ToLowerInvariant();
+            var pending = alerts
+                .GroupBy(alert => (alert.ObjectId, alert.CloseApproachDate))
+                .Select(group => CombineRules(group.ToList()))
+                .Where(alert => !_historyService.WasSent(ApproachKey(recipient, alert)) &&
+                    !Enum.GetValues<AlertRuleType>().Any(rule => _historyService.WasSent(
+                        $"{recipient}_{AlertEvaluationService.BuildAlertId(alert.ObjectId, alert.CloseApproachDate, rule)}")))
+                .ToList();
+            if (pending.Count == 0 || shouldContinue?.Invoke() == false) return null;
+            var result = await _emailSender.SendDigestAsync(pending, settings.Email, settings.Language, cancellationToken);
+            if (result.Success) _historyService.MarkAsSent(pending.Select(alert => (ApproachKey(recipient, alert), alert)));
+            return result;
+        }
+        finally
+        {
+            _historyService.DeliveryLock.Release();
+        }
+    }
+
+    private static NeoAlert CombineRules(List<NeoAlert> matches)
+    {
+        var alert = AlertStorage.Copy(matches[0]);
+        alert.AlertId = $"approach_{alert.ObjectId}_{alert.CloseApproachDate}";
+        alert.ReasonEn = string.Join(" ", matches.Select(item => item.ReasonEn).Distinct());
+        alert.ReasonPl = string.Join(" ", matches.Select(item => item.ReasonPl).Distinct());
+        if (matches.Any(item => item.Severity == "High")) alert.Severity = "High";
+        return alert;
+    }
+
+    private static string ApproachKey(string recipient, NeoAlert alert) =>
+        $"{recipient}_approach_{alert.ObjectId}_{alert.CloseApproachDate}";
+
     private async Task<List<NotificationResult>> SendPendingAlertsAsync(
         List<NeoAlert> alerts,
         EmailAlertSettings settings,
@@ -51,9 +90,10 @@ public class NotificationService
                 break;
             }
 
-            var key = $"{settings.Email.Trim().ToLowerInvariant()}_{alert.AlertId}";
+            var recipient = settings.Email.Trim().ToLowerInvariant();
+            var key = $"{recipient}_{alert.AlertId}";
 
-            if (_historyService.WasSent(key))
+            if (_historyService.WasSent(key) || _historyService.WasSent(ApproachKey(recipient, alert)))
             {
                 results.Add(new NotificationResult
                 {

@@ -11,18 +11,21 @@ public class AutomaticAlertProcessor(
 {
     public async Task CheckDueAsync(TimeSpan interval, CancellationToken cancellationToken)
     {
-        var feeds = new Dictionary<int, Task<DashboardResponse>>();
-        foreach (var subscription in subscriptions.GetDue(DateTime.UtcNow, interval))
+        var feeds = new Dictionary<(string Date, int Days), Task<DashboardResponse>>();
+        var startedAtUtc = DateTime.UtcNow;
+        foreach (var subscription in subscriptions.GetDue(startedAtUtc, interval))
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 var settings = subscription.Settings;
-                if (!feeds.TryGetValue(settings.Days, out var feed))
+                var localDate = TimeZoneInfo.ConvertTimeFromUtc(startedAtUtc, TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId));
+                var key = (localDate.ToString("yyyy-MM-dd"), settings.Days);
+                if (!feeds.TryGetValue(key, out var feed))
                 {
-                    feed = dashboardService.GetDashboardRangeAsync(DateTime.UtcNow.ToString("yyyy-MM-dd"), settings.Days,
+                    feed = dashboardService.GetDashboardRangeAsync(key.Item1, settings.Days,
                         forceRefresh: true, cancellationToken: cancellationToken);
-                    feeds.Add(settings.Days, feed);
+                    feeds.Add(key, feed);
                 }
 
                 var dashboard = await feed;
@@ -30,13 +33,13 @@ public class AutomaticAlertProcessor(
                 if (current == null || !current.Enabled || current.UpdatedAtUtc != subscription.UpdatedAtUtc) continue;
 
                 var alerts = evaluationService.Evaluate(dashboard, settings);
-                var results = await notificationService.SendEmailAlertsAsync(alerts, settings, cancellationToken, () =>
+                var result = await notificationService.SendDigestAsync(alerts, settings, cancellationToken, () =>
                 {
                     var latest = subscriptions.Get(subscription.Id);
                     return latest?.Enabled == true && latest.UpdatedAtUtc == subscription.UpdatedAtUtc;
                 });
-                var error = results.FirstOrDefault(result => !result.Success)?.Message;
-                subscriptions.CompleteCheck(subscription, results.Any(result => result.Success && !result.Skipped), error);
+                subscriptions.CompleteCheck(subscription, startedAtUtc, result?.Success == true,
+                    result?.Success == false ? result.Message : null);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -45,7 +48,7 @@ public class AutomaticAlertProcessor(
             catch (Exception)
             {
                 logger.LogWarning("Automatic email alert check failed for subscription {SubscriptionId}.", subscription.Id);
-                subscriptions.CompleteCheck(subscription, false, subscription.Settings.Language == "pl"
+                subscriptions.CompleteCheck(subscription, startedAtUtc, false, subscription.Settings.Language == "pl"
                     ? "Nie udało się sprawdzić alertów. Kolejna próba nastąpi automatycznie."
                     : "Could not check alerts. The next attempt will run automatically.");
             }

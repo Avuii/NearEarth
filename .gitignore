@@ -79,6 +79,7 @@ data/cache/
 
 # ML / generated artifacts
 models/
+!/backend/NearEarth.Api/Models/
 *.pkl
 *.joblib
 *.onnx

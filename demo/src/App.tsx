@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, Languages, User } from "lucide-react";
+import { Activity, Languages } from "lucide-react";
 import logo from "./assets/logo.png";
 import { StarfieldBackground } from "./components/starfield-background";
 import { AlertsPage } from "./components/alerts-page";
@@ -12,7 +12,6 @@ import { InsightsPage } from "./components/insights-page";
 import { WatchlistPage } from "./components/watchlist-page";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
-import { TabsList, TabsTrigger } from "./components/ui/tabs";
 import { Language, translations } from "./lib/i18n";
 
 type View =
@@ -137,7 +136,7 @@ export default function App() {
   }
 
   return (
-    <div className="dark min-h-screen w-full overflow-x-hidden bg-gradient-to-br from-background via-background to-slate-950 text-foreground">
+    <div className="dark min-h-screen w-full overflow-x-clip bg-gradient-to-br from-background via-background to-slate-950 text-foreground">
       <StarfieldBackground />
 
       <div className="pointer-events-none fixed inset-0 z-0 opacity-40">
@@ -146,110 +145,60 @@ export default function App() {
 
       <div className="relative z-10">
         <header className="sticky top-0 z-50 border-b border-border bg-background/85 backdrop-blur-xl">
-          <div className="mx-auto max-w-7xl px-5 py-4">
-            <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:gap-8">
+          <div className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-3 py-2 sm:px-5 md:grid-cols-[auto_minmax(0,1fr)_auto] xl:grid-cols-[auto_auto_minmax(0,1fr)_auto] xl:gap-4 xl:py-3">
+            <button
+              type="button"
+              className="col-start-1 row-start-1 flex w-fit items-center gap-2 text-left"
+              onClick={() => setActiveView("dashboard")}
+            >
+              <img src={logo} alt="" className="size-9 shrink-0 object-contain sm:size-11" />
+              <span className="text-lg font-semibold tracking-tight sm:text-xl">NearEarth</span>
+            </button>
+
+            <nav
+              aria-label={lang === "pl" ? "Nawigacja główna" : "Main navigation"}
+              className="col-span-full row-start-2 grid grid-cols-3 gap-1 rounded-xl border border-border bg-secondary/50 p-1 sm:grid-cols-6 xl:col-span-1 xl:col-start-2 xl:row-start-1 xl:flex"
+            >
+              {([
+                ["dashboard", t.dashboard],
+                ["flybys", t.flybys],
+                ["watchlist", t.watchlist],
+                ["alerts", t.alerts],
+                ["insights", t.insights],
+                ["education", lang === "pl" ? "Edukacja" : "Education"],
+              ] as const).map(([view, label]) => (
                 <button
-                  className="flex w-fit items-center gap-3 select-none transition duration-200 hover:scale-[1.02] active:scale-[0.98]"
-                  onClick={() => setActiveView("dashboard")}
+                  key={view}
+                  type="button"
+                  aria-current={activeView === view ? "page" : undefined}
+                  onClick={() => setActiveView(view)}
+                  className="min-h-9 rounded-lg px-1.5 py-1 text-xs leading-tight text-muted-foreground hover:bg-secondary hover:text-foreground aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground md:px-2 md:text-sm"
                 >
-                  <img
-                    src={logo}
-                    alt="NearEarth logo"
-                    className="h-12 w-12 object-contain"
-                  />
-
-                  <div className="flex flex-col text-left leading-none">
-                    <span className="text-xl font-semibold tracking-tight text-foreground">
-                      NearEarth
-                    </span>
-                    <span className="mt-1 hidden text-[10px] uppercase tracking-[0.32em] text-cyan-300/70 sm:block">
-                      NEO Monitor
-                    </span>
-                  </div>
+                  {label}
                 </button>
+              ))}
+            </nav>
 
-                <TabsList className="w-fit">
-                  <TabsTrigger
-                    value="dashboard"
-                    activeValue={activeView}
-                    onValueChange={(value) => setActiveView(value as View)}
-                  >
-                    {t.dashboard}
-                  </TabsTrigger>
+            <div className="col-span-full row-start-3 min-w-0 md:col-span-1 md:col-start-2 md:row-start-1 xl:col-start-3">
+              <GlobalSearch lang={lang} onNavigate={setActiveView} onOpenAsteroid={openAsteroidDetails} />
+            </div>
 
-                  <TabsTrigger
-                    value="flybys"
-                    activeValue={activeView}
-                    onValueChange={(value) => setActiveView(value as View)}
-                  >
-                    {t.flybys}
-                  </TabsTrigger>
+            <div className="col-start-2 row-start-1 flex items-center gap-2 md:col-start-3 xl:col-start-4">
+              <Badge variant="outline" className="hidden items-center whitespace-nowrap text-xs sm:inline-flex">
+                <Activity className="size-3.5" />
+                <span className="hidden lg:inline">{t.lastSync}</span>
+                demo
+              </Badge>
 
-                  <TabsTrigger
-                    value="watchlist"
-                    activeValue={activeView}
-                    onValueChange={(value) => setActiveView(value as View)}
-                  >
-                    {t.watchlist}
-                  </TabsTrigger>
-
-                  <TabsTrigger
-                    value="alerts"
-                    activeValue={activeView}
-                    onValueChange={(value) => setActiveView(value as View)}
-                  >
-                    {t.alerts}
-                  </TabsTrigger>
-
-                  <TabsTrigger
-                    value="insights"
-                    activeValue={activeView}
-                    onValueChange={(value) => setActiveView(value as View)}
-                  >
-                    {t.insights}
-                  </TabsTrigger>
-
-                  <TabsTrigger
-                    value="education"
-                    activeValue={activeView}
-                    onValueChange={(value) => setActiveView(value as View)}
-                  >
-                    Edu
-                  </TabsTrigger>
-                </TabsList>
-              </div>
-
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                <GlobalSearch
-                  lang={lang}
-                  onNavigate={(view) => setActiveView(view)}
-                  onOpenAsteroid={openAsteroidDetails}
-                />
-
-                <Badge variant="outline" className="w-fit whitespace-nowrap text-xs">
-                  <Activity className="h-3.5 w-3.5" />
-                  {t.lastSync}: demo
-                </Badge>
-
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setLang(lang === "en" ? "pl" : "en")}
-                >
-                  <Languages className="h-4 w-4" />
-                  {lang.toUpperCase()}
-                </Button>
-
-                <Button variant="ghost" size="icon">
-                  <User className="h-4 w-4" />
-                </Button>
-              </div>
+              <Button variant="outline" size="sm" onClick={() => setLang(lang === "en" ? "pl" : "en")}>
+                <Languages className="size-4" />
+                {lang.toUpperCase()}
+              </Button>
             </div>
           </div>
         </header>
 
-        <main className="relative z-10 mx-auto w-full max-w-[1040px] px-5 py-8 lg:px-8">
+        <main className="relative z-10 mx-auto w-full max-w-7xl px-3 py-5 sm:px-5 sm:py-8 lg:px-8">
           {content}
         </main>
 

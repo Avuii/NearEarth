@@ -54,13 +54,13 @@ public class AlertSubscriptionStore
             if (!string.Equals(subscription.Settings.Email, settings.Email, StringComparison.OrdinalIgnoreCase))
             {
                 subscription.LastSentAtUtc = null;
+                subscription.LastCheckedAtUtc = null;
+                subscription.LastError = null;
             }
             subscription.Settings = AlertStorage.Copy(settings);
             subscription.Settings.StartDate = null;
             subscription.Enabled = true;
             subscription.UpdatedAtUtc = DateTime.UtcNow;
-            subscription.LastCheckedAtUtc = null;
-            subscription.LastError = null;
             Commit(next);
             SignalChange();
             return AlertStorage.Copy(subscription);
@@ -87,19 +87,21 @@ public class AlertSubscriptionStore
         lock (_lock)
         {
             return AlertStorage.Copy(_subscriptions.Where(item => item.Enabled &&
-                (!item.LastCheckedAtUtc.HasValue || item.LastCheckedAtUtc.Value + interval <= nowUtc)).ToList());
+                NextCheckAt(item, nowUtc, interval) <= nowUtc).ToList());
         }
     }
 
-    public void CompleteCheck(AlertSubscription checkedSubscription, bool sent, string? error)
+    public void CompleteCheck(AlertSubscription checkedSubscription, DateTime startedAtUtc, bool sent, string? error)
     {
         lock (_lock)
         {
             var next = AlertStorage.Copy(_subscriptions);
             var subscription = next.Find(item => item.Id == checkedSubscription.Id);
-            if (subscription == null || subscription.UpdatedAtUtc != checkedSubscription.UpdatedAtUtc) return;
-            subscription.LastCheckedAtUtc = DateTime.UtcNow;
-            if (sent) subscription.LastSentAtUtc = subscription.LastCheckedAtUtc;
+            if (subscription == null || !string.Equals(subscription.Settings.Email, checkedSubscription.Settings.Email,
+                    StringComparison.OrdinalIgnoreCase)) return;
+            if (subscription.UpdatedAtUtc != checkedSubscription.UpdatedAtUtc && !sent) return;
+            subscription.LastCheckedAtUtc = startedAtUtc;
+            if (sent) subscription.LastSentAtUtc = DateTime.UtcNow;
             subscription.LastError = error;
             Commit(next);
         }
@@ -111,9 +113,38 @@ public class AlertSubscriptionStore
         {
             var active = _subscriptions.Where(item => item.Enabled).ToList();
             if (active.Count == 0) return Timeout.InfiniteTimeSpan;
-            var next = active.Min(item => item.LastCheckedAtUtc.HasValue ? item.LastCheckedAtUtc.Value + interval : nowUtc);
+            var next = active.Min(item => NextCheckAt(item, nowUtc, interval));
             return next > nowUtc ? next - nowUtc : TimeSpan.Zero;
         }
+    }
+
+    private static DateTime NextCheckAt(AlertSubscription subscription, DateTime nowUtc, TimeSpan retryInterval)
+    {
+        var settings = subscription.Settings;
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId);
+        var today = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, zone).Date;
+        var weekly = settings.Frequency == "weekly";
+        var periodStart = weekly ? today.AddDays(-((int)today.DayOfWeek + 6) % 7) : today;
+        var nextPeriod = periodStart.AddDays(weekly ? 7 : 1);
+        var scheduled = ToUtc(periodStart.Add(settings.DeliveryTime.ToTimeSpan()), zone);
+        var nextScheduled = ToUtc(nextPeriod.Add(settings.DeliveryTime.ToTimeSpan()), zone);
+
+        if (subscription.LastCheckedAtUtc is not DateTime lastCheck ||
+            TimeZoneInfo.ConvertTimeFromUtc(lastCheck, zone) < periodStart) return scheduled;
+
+        if (subscription.LastError == null) return nextScheduled;
+        var retry = lastCheck + retryInterval;
+        if (retry < scheduled) retry = scheduled;
+        return retry < nextScheduled ? retry : nextScheduled;
+    }
+
+    private static DateTime ToUtc(DateTime localTime, TimeZoneInfo zone)
+    {
+        localTime = DateTime.SpecifyKind(localTime, DateTimeKind.Unspecified);
+        while (zone.IsInvalidTime(localTime)) localTime = localTime.AddMinutes(1);
+        if (zone.IsAmbiguousTime(localTime))
+            return new DateTimeOffset(localTime, zone.GetAmbiguousTimeOffsets(localTime).Max()).UtcDateTime;
+        return TimeZoneInfo.ConvertTimeToUtc(localTime, zone);
     }
 
     public Task<bool> WaitForChangeAsync(TimeSpan delay, CancellationToken cancellationToken) => _changed.WaitAsync(delay, cancellationToken);

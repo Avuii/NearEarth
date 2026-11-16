@@ -16,6 +16,16 @@ public static class AlertSettingsValidation
             !double.IsFinite(settings.LargeMinDiameterMeters) || settings.LargeMinDiameterMeters <= 0)
             return "Alert thresholds must be positive numbers";
         if (settings.MaxEmailsPerCheck < 1 || settings.MaxEmailsPerCheck > 20) settings.MaxEmailsPerCheck = 10;
+        if (settings.Frequency is not ("daily" or "weekly")) return "Choose daily or weekly delivery";
+        if (string.IsNullOrWhiteSpace(settings.TimeZoneId) ||
+            !TimeZoneInfo.TryFindSystemTimeZoneById(settings.TimeZoneId, out _)) return "Choose a valid time zone";
+        settings.ObjectQuery = settings.ObjectQuery?.Trim();
+        if (settings.ObjectQuery?.Length > 100) return "Object names or IDs must be at most 100 characters";
+        foreach (var threshold in new[] { settings.MaxDistanceLd, settings.MinDiameterMeters, settings.MinVelocityKmS })
+        {
+            if (threshold is double value && (!double.IsFinite(value) || value <= 0))
+                return "Optional filters must be positive numbers";
+        }
         return null;
     }
 }

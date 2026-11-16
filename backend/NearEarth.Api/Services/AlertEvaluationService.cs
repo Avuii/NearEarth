@@ -11,6 +11,12 @@ public class AlertEvaluationService
 
         foreach (var item in dashboard.Objects)
         {
+            if ((settings.HazardousOnly && !item.IsPotentiallyHazardous) ||
+                item.MissDistanceLunar > settings.MaxDistanceLd ||
+                item.DiameterAverageMeters < settings.MinDiameterMeters ||
+                item.VelocityKilometersPerSecond < settings.MinVelocityKmS ||
+                !MatchesObject(item, settings.ObjectQuery)) continue;
+
             if (settings.EnableVeryClose && item.MissDistanceLunar <= settings.VeryCloseMaxLd)
             {
                 alerts.Add(new NeoAlert
@@ -75,7 +81,16 @@ public class AlertEvaluationService
             .ToList();
     }
 
-    private string BuildAlertId(string objectId, string date, AlertRuleType ruleType)
+    private static bool MatchesObject(DashboardNeoItem item, string? query)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return true;
+        var terms = query.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        return terms.Length == 0 || terms.Any(term =>
+            item.Id.Equals(term, StringComparison.OrdinalIgnoreCase) ||
+            item.Name.Contains(term, StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal static string BuildAlertId(string objectId, string date, AlertRuleType ruleType)
     {
         return $"{objectId}_{date}_{ruleType}";
     }

@@ -35,6 +35,26 @@ interface AlertsPageProps {
 
 type AlertLanguage = "pl" | "en";
 type RuleId = "close" | "pha" | "large";
+type NumericFilter = "maxDistanceLd" | "minDiameterMeters" | "minVelocityKmS";
+
+const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+const timeZones = [...new Set(["UTC", "Europe/Warsaw", browserTimeZone, ...(Intl.supportedValuesOf?.("timeZone") ?? [])])];
+const defaultPreferences = {
+  frequency: "daily" as "daily" | "weekly",
+  deliveryTime: "09:00",
+  timeZoneId: browserTimeZone,
+  days: 7,
+  objectQuery: "",
+  hazardousOnly: false,
+  maxDistanceLd: "",
+  minDiameterMeters: "",
+  minVelocityKmS: "",
+};
+const filterLabels: Record<NumericFilter, Record<Language, string>> = {
+  maxDistanceLd: { pl: "Maks. odległość (LD)", en: "Maximum distance (LD)" },
+  minDiameterMeters: { pl: "Min. średnica (m)", en: "Minimum diameter (m)" },
+  minVelocityKmS: { pl: "Min. prędkość (km/s)", en: "Minimum speed (km/s)" },
+};
 
 type AlertItem = {
   id: string;
@@ -65,7 +85,7 @@ const copy = {
     alertLanguage: "Alert language",
     alertRules: "Alert rules",
     thresholds: "Thresholds",
-    safety: "Safety",
+    safety: "Manual sending",
     veryCloseRule: "Very close NEO",
     largeRule: "Large NEO",
     phaRule: "NASA PHA flag",
@@ -88,14 +108,24 @@ const copy = {
     enabled: "Enabled",
     disabled: "Disabled",
     automaticTitle: "Automatic email alerts",
-    automaticHint: "Save your recipient address and rules. Alerts will be sent even when this page is closed, while the application server is running.",
+    automaticHint: "Receive one digest with new matching flybys at the scheduled time. The server skips empty digests.",
     enableAutomatic: "Save and enable automatic alerts",
     updateAutomatic: "Save rule changes",
     disableAutomatic: "Disable automatic alerts",
     savingAutomatic: "Saving settings...",
     automaticEnabled: "Enabled",
     automaticDisabled: "Disabled",
-    checkEvery: "Checks every",
+    daily: "Daily",
+    weekly: "Weekly on Monday",
+    frequency: "Frequency",
+    deliveryTime: "Delivery time",
+    timeZone: "Time zone",
+    filters: "Additional filters",
+    filterHint: "Each flyby must pass all filled filters and match at least one enabled rule.",
+    objectQuery: "Object names or IDs, separated by commas",
+    hazardousOnly: "Only objects flagged as PHA by NASA",
+    days: "Days to look ahead",
+    invalidFilters: "Enter a delivery time, positive thresholds, and a forecast range of 1–30 days.",
     lastAutomaticCheck: "Last check",
     lastAutomaticSend: "Last email sent",
     pendingCheck: "Waiting for the first check",
@@ -121,7 +151,7 @@ const copy = {
     alertLanguage: "Język alertu",
     alertRules: "Reguły alertów",
     thresholds: "Progi",
-    safety: "Bezpieczeństwo",
+    safety: "Wysyłka ręczna",
     veryCloseRule: "Bardzo bliski obiekt NEO",
     largeRule: "Duży obiekt NEO",
     phaRule: "Flaga NASA PHA",
@@ -144,14 +174,24 @@ const copy = {
     enabled: "Włączone",
     disabled: "Wyłączone",
     automaticTitle: "Automatyczne alerty e-mail",
-    automaticHint: "Zapisz adres odbiorcy i reguły. Alerty będą wysyłane również po zamknięciu tej strony, gdy serwer aplikacji jest uruchomiony.",
+    automaticHint: "Otrzymasz jeden zbiorczy e-mail o ustalonej porze z nowymi pasującymi przelotami. Serwer pomija puste zestawienia.",
     enableAutomatic: "Zapisz i włącz automatyczne alerty",
     updateAutomatic: "Zapisz zmiany reguł",
     disableAutomatic: "Wyłącz automatyczne alerty",
     savingAutomatic: "Zapisywanie ustawień...",
     automaticEnabled: "Włączone",
     automaticDisabled: "Wyłączone",
-    checkEvery: "Sprawdzanie co",
+    daily: "Codziennie",
+    weekly: "Co tydzień w poniedziałek",
+    frequency: "Częstotliwość",
+    deliveryTime: "Godzina wysyłki",
+    timeZone: "Strefa czasowa",
+    filters: "Dodatkowe filtry",
+    filterHint: "Przelot musi spełnić wszystkie uzupełnione filtry i co najmniej jedną włączoną regułę.",
+    objectQuery: "Nazwy lub ID obiektów oddzielone przecinkami",
+    hazardousOnly: "Tylko obiekty z oznaczeniem NASA PHA",
+    days: "Liczba dni do przodu",
+    invalidFilters: "Podaj godzinę wysyłki, dodatnie progi i zakres od 1 do 30 dni.",
     lastAutomaticCheck: "Ostatnie sprawdzenie",
     lastAutomaticSend: "Ostatni wysłany e-mail",
     pendingCheck: "Oczekuje na pierwsze sprawdzenie",
@@ -165,6 +205,11 @@ const copy = {
 export function AlertsPage({ lang }: AlertsPageProps) {
   const t = translations[lang];
   const c = copy[lang];
+  const [preferences, setPreferences] = useState(defaultPreferences);
+
+  function updatePreference<K extends keyof typeof defaultPreferences>(key: K, value: typeof defaultPreferences[K]) {
+    setPreferences((current) => ({ ...current, [key]: value }));
+  }
 
   const [dashboardData, setDashboardData] = useState<DashboardResponse | null>(
     null
@@ -207,7 +252,7 @@ export function AlertsPage({ lang }: AlertsPageProps) {
   );
   const [isLoading, setIsLoading] = useState(true);
   const [isChecking, setIsChecking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [hasLoadError, setHasLoadError] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [subscriptionId, setSubscriptionId] = useState<string | null>(() => localStorage.getItem("nearearth-alert-subscription"));
   const [subscription, setSubscription] = useState<AlertSubscription | null>(null);
@@ -218,19 +263,37 @@ export function AlertsPage({ lang }: AlertsPageProps) {
   function getEmailSettings(): EmailAlertSettings {
     return {
       email: email.trim(), language: alertLanguage, enableVeryClose, enableLargeObject,
-      enablePotentiallyHazardous, veryCloseMaxLd, largeMinDiameterMeters, days: 7, maxEmailsPerCheck,
+      enablePotentiallyHazardous, veryCloseMaxLd, largeMinDiameterMeters, maxEmailsPerCheck,
+      ...preferences,
+      deliveryTime: `${preferences.deliveryTime}:00`,
+      maxDistanceLd: preferences.maxDistanceLd ? Number(preferences.maxDistanceLd) : null,
+      minDiameterMeters: preferences.minDiameterMeters ? Number(preferences.minDiameterMeters) : null,
+      minVelocityKmS: preferences.minVelocityKmS ? Number(preferences.minVelocityKmS) : null,
     };
   }
 
-  async function handleSaveSubscription() {
+  function validateForm() {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setFormError(c.validationEmail);
-      return;
+      return false;
     }
     if (!enableVeryClose && !enableLargeObject && !enablePotentiallyHazardous) {
       setFormError(c.validationRules);
-      return;
+      return false;
     }
+    const thresholds = [veryCloseMaxLd, largeMinDiameterMeters,
+      ...[preferences.maxDistanceLd, preferences.minDiameterMeters, preferences.minVelocityKmS].filter(Boolean).map(Number)];
+    if (!preferences.deliveryTime || !Number.isInteger(preferences.days) ||
+        preferences.days < 1 || preferences.days > 30 ||
+        thresholds.some((value) => !Number.isFinite(value) || value <= 0)) {
+      setFormError(c.invalidFilters);
+      return false;
+    }
+    return true;
+  }
+
+  async function handleSaveSubscription() {
+    if (!validateForm()) return;
     try {
       subscriptionRevision.current++;
       setIsSavingSubscription(true);
@@ -291,11 +354,21 @@ export function AlertsPage({ lang }: AlertsPageProps) {
           setVeryCloseMaxLd(settings.veryCloseMaxLd);
           setLargeMinDiameterMeters(settings.largeMinDiameterMeters);
           setMaxEmailsPerCheck(settings.maxEmailsPerCheck);
+          setPreferences({
+            frequency: settings.frequency ?? "daily",
+            deliveryTime: settings.deliveryTime?.slice(0, 5) ?? "09:00",
+            timeZoneId: settings.timeZoneId ?? browserTimeZone,
+            days: settings.days,
+            objectQuery: settings.objectQuery ?? "",
+            hazardousOnly: settings.hazardousOnly ?? false,
+            maxDistanceLd: settings.maxDistanceLd?.toString() ?? "",
+            minDiameterMeters: settings.minDiameterMeters?.toString() ?? "",
+            minVelocityKmS: settings.minVelocityKmS?.toString() ?? "",
+          });
+          initializeForm = false;
         }
       } catch (err) {
         if (active && revision === subscriptionRevision.current) setSubscriptionError(err instanceof Error ? err.message : "Could not load automatic email alerts");
-      } finally {
-        initializeForm = false;
       }
     }
     void refreshSubscription();
@@ -306,7 +379,7 @@ export function AlertsPage({ lang }: AlertsPageProps) {
   async function loadData() {
     try {
       setIsLoading(true);
-      setError(null);
+      setHasLoadError(false);
 
       const data = await getDashboardData();
       setDashboardData(data);
@@ -318,7 +391,7 @@ export function AlertsPage({ lang }: AlertsPageProps) {
         setHistory([]);
       }
     } catch {
-      setError("Could not load NASA NeoWs alerts.");
+      setHasLoadError(true);
     } finally {
       setIsLoading(false);
     }
@@ -334,10 +407,7 @@ export function AlertsPage({ lang }: AlertsPageProps) {
   }
 
   async function handleSendAlerts() {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setFormError(c.validationEmail);
-      return;
-    }
+    if (!validateForm()) return;
 
     try {
       setIsChecking(true);
@@ -405,7 +475,15 @@ export function AlertsPage({ lang }: AlertsPageProps) {
   }, [maxEmailsPerCheck]);
 
   const currentAlerts = useMemo(() => {
-    return buildAlerts(dashboardData?.objects ?? [], {
+    const terms = preferences.objectQuery.toLowerCase().split(",").map((term) => term.trim()).filter(Boolean);
+    const objects = (dashboardData?.objects ?? []).filter((item) =>
+      (!preferences.hazardousOnly || item.isPotentiallyHazardous) &&
+      (!preferences.maxDistanceLd || item.missDistanceLunar <= Number(preferences.maxDistanceLd)) &&
+      (!preferences.minDiameterMeters || item.diameterAverageMeters >= Number(preferences.minDiameterMeters)) &&
+      (!preferences.minVelocityKmS || item.velocityKilometersPerSecond >= Number(preferences.minVelocityKmS)) &&
+      (!terms.length || terms.some((term) => item.id.toLowerCase() === term || item.name.toLowerCase().includes(term)))
+    );
+    return buildAlerts(objects, {
       enableVeryClose,
       enableLargeObject,
       enablePotentiallyHazardous,
@@ -414,6 +492,7 @@ export function AlertsPage({ lang }: AlertsPageProps) {
     });
   }, [
     dashboardData,
+    preferences,
     enableVeryClose,
     enableLargeObject,
     enablePotentiallyHazardous,
@@ -428,46 +507,6 @@ export function AlertsPage({ lang }: AlertsPageProps) {
   const failedCount =
     checkResult?.results.filter((item) => !item.success && !item.skipped)
       .length ?? 0;
-
-  if (isLoading) {
-    return (
-      <div className="flex min-h-[420px] items-center justify-center">
-        <Card className="flex flex-col items-center gap-4 p-8 text-center backdrop-blur-xl">
-          <RefreshCw className="h-8 w-8 animate-spin text-primary" />
-
-          <div>
-            <p className="text-lg font-semibold text-foreground">
-              Loading NASA alerts...
-            </p>
-            <p className="text-sm text-muted-foreground">
-              Building alert stream from real NeoWs data.
-            </p>
-          </div>
-        </Card>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="flex min-h-[420px] items-center justify-center">
-        <Card className="max-w-md p-8 text-center backdrop-blur-xl">
-          <AlertCircle className="mx-auto mb-4 h-10 w-10 text-destructive" />
-
-          <h2 className="mb-2 text-xl font-semibold text-foreground">
-            Alerts loading failed
-          </h2>
-
-          <p className="mb-5 text-sm text-muted-foreground">{error}</p>
-
-          <Button onClick={loadData}>
-            <RefreshCw className="h-4 w-4" />
-            Try again
-          </Button>
-        </Card>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-8">
@@ -492,7 +531,7 @@ export function AlertsPage({ lang }: AlertsPageProps) {
           onClick={() =>
             document
               .getElementById("email-alerts")
-              ?.scrollIntoView({ behavior: "smooth", block: "center" })
+              ?.scrollIntoView({ behavior: "smooth", block: "start" })
           }
         >
           <Settings className="h-4 w-4" />
@@ -500,7 +539,7 @@ export function AlertsPage({ lang }: AlertsPageProps) {
         </Button>
       </section>
 
-      <section className="grid grid-cols-1 gap-4 md:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Metric label={c.allAlerts} value={currentAlerts.length} />
         <Metric label={c.highPriority} value={highPriority} />
         <Metric label={c.sentHistory} value={history.length} />
@@ -514,7 +553,18 @@ export function AlertsPage({ lang }: AlertsPageProps) {
           </h3>
 
           <div className="space-y-4">
-            {currentAlerts.length === 0 ? (
+            {isLoading ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                {lang === "pl" ? "Ładowanie alertów NASA…" : "Loading NASA alerts…"}
+              </p>
+            ) : hasLoadError ? (
+              <div className="space-y-3">
+                <p role="alert" className="text-sm text-muted-foreground">{lang === "pl" ? "Nie udało się pobrać alertów NASA." : "Could not load NASA alerts."}</p>
+                <Button variant="outline" size="sm" onClick={loadData}>
+                  {lang === "pl" ? "Spróbuj ponownie" : "Try again"}
+                </Button>
+              </div>
+            ) : currentAlerts.length === 0 ? (
               <div className="rounded-xl border border-white/10 bg-white/[0.035] p-5 text-sm text-muted-foreground">
                 {c.noAlerts}
               </div>
@@ -561,7 +611,7 @@ export function AlertsPage({ lang }: AlertsPageProps) {
 
         <Card
           id="email-alerts"
-          className="scroll-mt-28 border-white/10 bg-black/70 p-6 backdrop-blur-xl"
+          className="scroll-mt-48 border-white/10 bg-black/70 p-4 sm:p-6 md:scroll-mt-32 xl:scroll-mt-24 backdrop-blur-xl"
         >
           <div className="mb-5 flex items-start justify-between gap-4">
             <div>
@@ -680,20 +730,24 @@ export function AlertsPage({ lang }: AlertsPageProps) {
               </div>
             </div>
 
-            <div>
-              <p className="mb-3 text-sm font-medium text-foreground">
-                {c.safety}
-              </p>
-
-              <NumberField
-                label={c.maxEmails}
-                value={maxEmailsPerCheck}
-                min={1}
-                max={20}
-                step={1}
-                onChange={setMaxEmailsPerCheck}
-              />
-            </div>
+            <fieldset className="min-w-0 space-y-3">
+              <legend className="text-sm font-medium text-foreground">{c.filters}</legend>
+              <p className="text-sm text-muted-foreground">{c.filterHint}</p>
+              <label className="block space-y-1 text-sm text-muted-foreground">
+                <span>{c.objectQuery}</span>
+                <Input value={preferences.objectQuery} maxLength={100} onChange={(event) => updatePreference("objectQuery", event.target.value)} />
+              </label>
+              <RuleToggle label={c.hazardousOnly} checked={preferences.hazardousOnly} onChange={(value) => updatePreference("hazardousOnly", value)} />
+              <div className="grid gap-3 sm:grid-cols-2">
+                {(Object.keys(filterLabels) as NumericFilter[]).map((key) => (
+                  <label key={key} className="block space-y-1 text-sm text-muted-foreground">
+                    <span>{filterLabels[key][lang]}</span>
+                    <Input type="number" min="0" step="any" value={preferences[key]} onChange={(event) => updatePreference(key, event.target.value)} />
+                  </label>
+                ))}
+                <NumberField label={c.days} value={preferences.days} min={1} max={30} step={1} onChange={(value) => updatePreference("days", value)} />
+              </div>
+            </fieldset>
 
             <div className="rounded-xl border border-cyan-300/15 bg-cyan-300/5 p-4 text-sm leading-relaxed text-muted-foreground">
               {c.deliveryHint}
@@ -707,10 +761,34 @@ export function AlertsPage({ lang }: AlertsPageProps) {
                 </Badge>
               </div>
               <p className="text-sm leading-relaxed text-muted-foreground">{c.automaticHint}</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="min-w-0 space-y-1 text-sm text-muted-foreground">
+                  <span>{c.frequency}</span>
+                  <select className="block h-10 w-full rounded-lg border border-border bg-background px-2 text-foreground"
+                    value={preferences.frequency}
+                    onChange={(event) => updatePreference("frequency", event.target.value === "weekly" ? "weekly" : "daily")}>
+                    <option value="daily">{c.daily}</option>
+                    <option value="weekly">{c.weekly}</option>
+                  </select>
+                </label>
+                <label className="min-w-0 space-y-1 text-sm text-muted-foreground">
+                  <span>{c.deliveryTime}</span>
+                  <Input type="time" value={preferences.deliveryTime} onChange={(event) => updatePreference("deliveryTime", event.target.value)} />
+                </label>
+                <label className="min-w-0 space-y-1 text-sm text-muted-foreground sm:col-span-2">
+                  <span>{c.timeZone}</span>
+                  <select className="block h-10 w-full rounded-lg border border-border bg-background px-2 text-foreground"
+                    value={preferences.timeZoneId} onChange={(event) => updatePreference("timeZoneId", event.target.value)}>
+                    {(!timeZones.includes(preferences.timeZoneId) ? [preferences.timeZoneId, ...timeZones] : timeZones).map((zone) =>
+                      <option key={zone}>{zone}</option>
+                    )}
+                  </select>
+                </label>
+              </div>
               {subscription && (
-                <div className="space-y-1 text-xs text-muted-foreground" role="status">
+                <div className="space-y-1 break-all text-xs text-muted-foreground" role="status">
                   <p>{c.activeRecipient}: {subscription.settings.email}</p>
-                  <p>{c.checkEvery} {subscription.checkIntervalMinutes} min</p>
+                  <p>{subscription.settings.frequency === "weekly" ? c.weekly : c.daily} · {subscription.settings.deliveryTime?.slice(0, 5) ?? "09:00"} · {subscription.settings.timeZoneId ?? "Europe/Warsaw"}</p>
                   <p>{c.lastAutomaticCheck}: {subscription.lastCheckedAtUtc
                     ? new Date(subscription.lastCheckedAtUtc).toLocaleString(lang === "pl" ? "pl-PL" : "en-US") : c.pendingCheck}</p>
                   <p>{c.lastAutomaticSend}: {subscription.lastSentAtUtc
@@ -737,18 +815,22 @@ export function AlertsPage({ lang }: AlertsPageProps) {
               </div>
             )}
 
-            <Button
-              className="w-full"
-              onClick={handleSendAlerts}
-              disabled={isChecking || isSavingSubscription}
-            >
-              {isChecking ? (
-                <RefreshCw className="h-4 w-4 animate-spin" />
-              ) : (
-                <Send className="h-4 w-4" />
-              )}
-              {isChecking ? c.sending : c.sendButton}
-            </Button>
+            <fieldset className="min-w-0 space-y-3">
+              <legend className="text-sm font-medium text-foreground">{c.safety}</legend>
+              <NumberField label={c.maxEmails} value={maxEmailsPerCheck} min={1} max={20} step={1} onChange={setMaxEmailsPerCheck} />
+              <Button
+                className="h-auto min-h-10 w-full py-2"
+                onClick={handleSendAlerts}
+                disabled={isChecking || isSavingSubscription}
+              >
+                {isChecking ? (
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+                {isChecking ? c.sending : c.sendButton}
+              </Button>
+            </fieldset>
 
             {checkResult && (
               <div className="rounded-2xl border border-white/10 bg-white/[0.035] p-4">
@@ -931,6 +1013,7 @@ function RuleToggle({
   return (
     <button
       type="button"
+      aria-pressed={checked}
       onClick={() => onChange(!checked)}
       className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-white/[0.035] p-4 text-left transition duration-200 hover:border-cyan-300/30 hover:bg-white/[0.06] active:scale-[0.99]"
     >
@@ -941,7 +1024,7 @@ function RuleToggle({
       </div>
 
       <span
-        className={`flex h-6 w-11 items-center rounded-full p-1 transition ${
+        className={`flex h-6 w-11 shrink-0 items-center rounded-full p-1 transition ${
           checked ? "bg-emerald-400/80" : "bg-white/15"
         }`}
       >
@@ -971,10 +1054,10 @@ function NumberField({
   onChange: (value: number) => void;
 }) {
   return (
-    <div>
-      <label className="mb-2 block text-xs text-muted-foreground">
+    <label className="block space-y-1 text-sm text-muted-foreground">
+      <span>
         {label}
-      </label>
+      </span>
 
       <Input
         type="number"
@@ -984,7 +1067,7 @@ function NumberField({
         value={value}
         onChange={(event) => onChange(Number(event.target.value))}
       />
-    </div>
+    </label>
   );
 }
 

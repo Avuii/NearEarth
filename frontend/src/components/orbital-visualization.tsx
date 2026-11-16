@@ -1595,7 +1595,7 @@ function SolarSystemScene({
       className={
         fullscreen
           ? "relative h-full w-full overflow-hidden bg-black"
-          : "relative h-[560px] overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl"
+          : "relative h-[420px] overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl md:h-[560px]"
       }
     >
       <div className="pointer-events-none absolute left-5 top-5 z-10 rounded-2xl border border-white/10 bg-background/70 px-4 py-3 shadow-xl backdrop-blur-xl">
@@ -1806,7 +1806,7 @@ function SolarSystemScene({
       )}
 
       {fullscreen && selectedData && (
-        <div className="absolute bottom-5 right-5 z-20 w-[340px] rounded-2xl border border-white/10 bg-background/80 p-4 shadow-2xl backdrop-blur-xl">
+        <div className="absolute bottom-3 right-3 z-20 w-[340px] max-w-[calc(100%-1.5rem)] rounded-2xl border border-white/10 bg-background/80 p-4 shadow-2xl backdrop-blur-xl sm:bottom-5 sm:right-5 sm:max-w-[calc(100%-2.5rem)]">
           <div className="mb-3 flex items-start justify-between gap-3">
             <div>
               <p className="text-lg font-semibold text-foreground">
