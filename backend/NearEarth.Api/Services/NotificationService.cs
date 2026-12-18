@@ -40,14 +40,14 @@ public class NotificationService
         try
         {
             var recipient = settings.Email.Trim().ToLowerInvariant();
-            var pending = alerts.Where(alert => alert.RuleType != AlertRuleType.PlanetaryKp)
+            var pending = alerts.Where(alert => !alert.IsWeatherAlert())
                 .GroupBy(alert => (alert.ObjectId, alert.CloseApproachDate))
                 .Select(group => CombineRules(group.ToList()))
                 .Where(alert => !_historyService.WasSent(ApproachKey(recipient, alert)) &&
                     !Enum.GetValues<AlertRuleType>().Any(rule => _historyService.WasSent(
                         $"{recipient}_{AlertEvaluationService.BuildAlertId(alert.ObjectId, alert.CloseApproachDate, rule)}")))
                 .ToList();
-            pending.AddRange(alerts.Where(alert => alert.RuleType == AlertRuleType.PlanetaryKp)
+            pending.AddRange(alerts.Where(alert => alert.IsWeatherAlert())
                 .DistinctBy(alert => alert.AlertId)
                 .Where(alert => !_historyService.WasSent(DeliveryKey(recipient, alert))));
             if (pending.Count == 0 || shouldContinue?.Invoke() == false) return null;
@@ -74,7 +74,7 @@ public class NotificationService
     private static string ApproachKey(string recipient, NeoAlert alert) =>
         $"{recipient}_approach_{alert.ObjectId}_{alert.CloseApproachDate}";
 
-    private static string DeliveryKey(string recipient, NeoAlert alert) => alert.RuleType == AlertRuleType.PlanetaryKp
+    private static string DeliveryKey(string recipient, NeoAlert alert) => alert.IsWeatherAlert()
         ? $"{recipient}_{alert.AlertId}" : ApproachKey(recipient, alert);
 
     private async Task<List<NotificationResult>> SendPendingAlertsAsync(

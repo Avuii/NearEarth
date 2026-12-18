@@ -37,6 +37,9 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
     const errors = [];
     let submittedKp;
+    let submittedScale;
+    let submittedSpeed;
+    let submittedDays;
     let plannedIds;
     let jplLookups = 0;
     page.on("pageerror", error => errors.push(error.message));
@@ -69,6 +72,9 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
       if (url.pathname === "/api/alerts/subscriptions" && route.request().method() === "POST") {
         const settings = route.request().postDataJSON();
         submittedKp = settings.minimumKp;
+        submittedScale = settings.minimumRadioBlackout;
+        submittedSpeed = settings.alertMinimumVelocityKmS;
+        submittedDays = settings.alertUpcomingWithinDays;
         return route.fulfill({ json: { id: "test-email-subscription", settings, enabled: true, checkIntervalMinutes: 15 } });
       }
       if (url.pathname === "/api/space-weather/kp-archive") {
@@ -144,9 +150,15 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     await page.getByRole("button", { name: "Cancel", exact: true }).first().waitFor();
     await page.getByLabel("Recipient email address").fill("viewer@example.org");
     await page.getByLabel("Kp threshold for scheduled email").fill("6.33");
+    await page.getByLabel("Radio blackouts (R)").selectOption("3");
+    await page.getByLabel("Alert minimum speed (km/s)").fill("15");
+    await page.getByLabel("Alert for approach within days").fill("3");
     await page.getByRole("button", { name: "Save and enable automatic alerts" }).click();
     await page.getByRole("button", { name: "Save rule changes" }).waitFor();
     assert.equal(submittedKp, 6.33);
+    assert.equal(submittedScale, 3);
+    assert.equal(submittedSpeed, 15);
+    assert.equal(submittedDays, 3);
 
     await page.goto(origin + "/#/space-weather/geomagnetic");
     await page.getByRole("heading", { name: "Definitive Kp archive" }).waitFor();

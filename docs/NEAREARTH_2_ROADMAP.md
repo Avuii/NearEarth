@@ -90,3 +90,10 @@ The local full-app default is HTTP port 5272. If a local `.env` selects HTTPS po
 - Added the JPL CAD view and API endpoint, including nominal distances, three-sigma distance bounds, TDB dates, relative velocities, known diameters, filtering, sorting and export. CAD and SBDB share the request gate and bounded cache.
 - Passed 40 backend tests, 12 frontend tests, the production build and the Edge regression scenario. The public CAD response was verified against its live schema.
 - The isolated Docker stack launched through the Windows startup script returned 209 live CAD entries and reused the original retrieval timestamp on a repeated request. Trello cards for encounter status and CAD were marked complete.
+
+## Alert and CI continuation
+
+- Scheduled NOAA R/S/G thresholds use the current observation, a six-hour freshness limit, and per-recipient deduplication by scale, level and UTC date. Existing Kp and asteroid subscriptions remain supported.
+- Added independent minimum-velocity and upcoming-encounter rules, including the shared object filters and exact future encounter times for the upcoming rule.
+- Added a GitHub Actions CI workflow for .NET 10 tests, frontend build and tests, Chromium regression, and Docker Compose health checks. Actionlint validation passed. The hosted workflow will execute after the changes are pushed.
+- Passed 42 backend tests, 12 frontend tests, the production build and the Edge regression scenario. Email delivery was tested using a simulated provider.

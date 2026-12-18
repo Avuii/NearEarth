@@ -25,7 +25,7 @@ public class EmailNotificationSender
     public Task<NotificationResult> SendDigestAsync(IReadOnlyList<NeoAlert> alerts, string toEmail, string language,
         CancellationToken cancellationToken)
     {
-        var weather = alerts.Any(alert => alert.RuleType == AlertRuleType.PlanetaryKp);
+        var weather = alerts.Any(alert => alert.IsWeatherAlert());
         var title = weather
             ? (language == "pl" ? "NearEarth — alerty monitoringu" : "NearEarth — monitoring digest")
             : (language == "pl" ? "NearEarth — zbiorcze alerty o przelotach" : "NearEarth — close approach digest");
@@ -245,7 +245,7 @@ public class EmailNotificationSender
     private string BuildTextBody(NeoAlert alert, string language)
     {
         var reason = language == "pl" ? alert.ReasonPl : alert.ReasonEn;
-        if (alert.RuleType == AlertRuleType.PlanetaryKp)
+        if (alert.IsWeatherAlert())
             return $"{alert.ObjectName}\n{reason}\n{alert.ObservedAtUtc:yyyy-MM-dd HH:mm} UTC";
 
         if (language == "pl")
@@ -282,7 +282,7 @@ public class EmailNotificationSender
 
     private string BuildHtmlBody(NeoAlert alert, string language)
     {
-        if (alert.RuleType == AlertRuleType.PlanetaryKp)
+        if (alert.IsWeatherAlert())
             return $"<p>{WebUtility.HtmlEncode(BuildTextBody(alert, language)).Replace("\n", "<br>")}</p>";
         var reason = WebUtility.HtmlEncode(language == "pl" ? alert.ReasonPl : alert.ReasonEn);
         var title = language == "pl" ? "Alert NearEarth" : "NearEarth Alert";

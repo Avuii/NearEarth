@@ -1,0 +1,63 @@
+name: NearEarth CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore
+        run: dotnet restore backend/NearEarth.Api/NearEarth.Api.slnx
+      - name: Build
+        run: dotnet build backend/NearEarth.Api/NearEarth.Api.slnx --configuration Release --no-restore
+      - name: Test
+        run: dotnet test backend/NearEarth.Api.Tests --configuration Release --no-build --no-restore
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - name: Install Chromium
+        run: npx playwright-core install --with-deps chromium
+      - run: npm run test:browser
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: nearearth-ci
+      NEAREARTH_DATA_DIR: ./tmp/ci-data
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start
+        run: docker compose up --build --wait --wait-timeout 120
+      - name: Verify health and web
+        run: |
+          curl --fail --retry 5 http://127.0.0.1:5173/health
+          curl --fail http://127.0.0.1:5173/
+      - name: Stop test stack
+        if: always()
+        run: docker compose down

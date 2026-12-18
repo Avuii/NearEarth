@@ -18,6 +18,13 @@ public static class AlertSettingsValidation
         if (settings.MaxEmailsPerCheck < 1 || settings.MaxEmailsPerCheck > 20) settings.MaxEmailsPerCheck = 10;
         if (settings.MinimumKp is double kp && (!double.IsFinite(kp) || kp is < 1 or > 9))
             return "Minimum Kp must be between 1 and 9";
+        if (new[] { settings.MinimumRadioBlackout, settings.MinimumSolarRadiation, settings.MinimumGeomagneticStorm }
+            .Any(level => level is < 1 or > 5))
+            return "NOAA scale thresholds must be between 1 and 5";
+        if (settings.AlertMinimumVelocityKmS is double speed && (!double.IsFinite(speed) || speed <= 0))
+            return "Alert velocity must be positive";
+        if (settings.AlertUpcomingWithinDays is int days && (days < 1 || days > settings.Days))
+            return "Upcoming alert days must be within the selected data range";
         if (settings.Frequency is not ("daily" or "weekly")) return "Choose daily or weekly delivery";
         if (string.IsNullOrWhiteSpace(settings.TimeZoneId) ||
             !TimeZoneInfo.TryFindSystemTimeZoneById(settings.TimeZoneId, out _)) return "Choose a valid time zone";

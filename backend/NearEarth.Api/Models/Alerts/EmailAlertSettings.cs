@@ -21,5 +21,13 @@ public class EmailAlertSettings
     public double? MinDiameterMeters { get; set; }
     public double? MinVelocityKmS { get; set; }
     public double? MinimumKp { get; set; }
-    public bool HasAsteroidRules() => EnableVeryClose || EnableLargeObject || EnablePotentiallyHazardous;
+    public int? MinimumRadioBlackout { get; set; }
+    public int? MinimumSolarRadiation { get; set; }
+    public int? MinimumGeomagneticStorm { get; set; }
+    public double? AlertMinimumVelocityKmS { get; set; }
+    public int? AlertUpcomingWithinDays { get; set; }
+    public bool HasAsteroidRules() => EnableVeryClose || EnableLargeObject || EnablePotentiallyHazardous ||
+        AlertMinimumVelocityKmS.HasValue || AlertUpcomingWithinDays.HasValue;
+    public bool HasScaleRules() => MinimumRadioBlackout.HasValue || MinimumSolarRadiation.HasValue || MinimumGeomagneticStorm.HasValue;
+    public bool HasWeatherRules() => MinimumKp.HasValue || HasScaleRules();
 }

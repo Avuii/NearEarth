@@ -5,8 +5,9 @@ namespace NearEarth.Api.Services;
 
 public class AlertEvaluationService
 {
-    public List<NeoAlert> Evaluate(DashboardResponse dashboard, EmailAlertSettings settings)
+    public List<NeoAlert> Evaluate(DashboardResponse dashboard, EmailAlertSettings settings, DateTimeOffset? now = null)
     {
+        var current = now ?? DateTimeOffset.UtcNow;
         var alerts = new List<NeoAlert>();
 
         foreach (var item in dashboard.Objects)
@@ -73,6 +74,13 @@ public class AlertEvaluationService
                     Severity = "High"
                 });
             }
+            if (settings.AlertMinimumVelocityKmS is double speed && item.VelocityKilometersPerSecond >= speed)
+                alerts.Add(CreateRuleAlert(item, AlertRuleType.HighVelocity,
+                    $"Relative velocity is at least {speed} km/s.", $"Prędkość względna wynosi co najmniej {speed} km/s."));
+            if (settings.AlertUpcomingWithinDays is int days && item.CloseApproachEpochMs is long epoch &&
+                epoch > current.ToUnixTimeMilliseconds() && epoch <= current.AddDays(days).ToUnixTimeMilliseconds())
+                alerts.Add(CreateRuleAlert(item, AlertRuleType.UpcomingApproach,
+                    $"Approach is expected within {days} days.", $"Przelot jest przewidywany w ciągu {days} dni."));
         }
 
         return alerts
@@ -80,6 +88,22 @@ public class AlertEvaluationService
             .ThenByDescending(x => x.Severity)
             .ToList();
     }
+
+    private static NeoAlert CreateRuleAlert(DashboardNeoItem item, AlertRuleType rule, string reasonEn, string reasonPl) => new()
+    {
+        AlertId = BuildAlertId(item.Id, item.CloseApproachDate, rule),
+        RuleType = rule,
+        ObjectId = item.Id,
+        ObjectName = item.Name,
+        CloseApproachDate = item.CloseApproachDate,
+        MissDistanceLunar = item.MissDistanceLunar,
+        DiameterAverageMeters = item.DiameterAverageMeters,
+        VelocityKilometersPerSecond = item.VelocityKilometersPerSecond,
+        IsPotentiallyHazardous = item.IsPotentiallyHazardous,
+        ReasonEn = reasonEn,
+        ReasonPl = reasonPl,
+        Severity = "Medium"
+    };
 
     private static bool MatchesObject(DashboardNeoItem item, string? query)
     {

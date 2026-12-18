@@ -21,6 +21,51 @@ public class AutomaticAlertTests : IDisposable
     private string HistoryPath => Path.Combine(_directory, "history.json");
 
     [Fact]
+    public async Task ScheduledNoaaScalesUseObservedLevelsAndDeduplicateAcrossUpdates()
+    {
+        var store = new AlertSubscriptionStore(SubscriptionsPath);
+        var settings = Settings("scales@example.org");
+        settings.EnableVeryClose = false;
+        settings.MinimumRadioBlackout = 2;
+        settings.MinimumSolarRadiation = 3;
+        settings.MinimumGeomagneticStorm = 2;
+        var subscription = store.Save(null, settings)!;
+        var clock = new WeatherClock();
+        var sent = 0;
+        using var handler = new StubHandler(async request =>
+        {
+            if (request.RequestUri!.Host == "services.swpc.noaa.gov")
+            {
+                var observed = clock.Now.AddMinutes(-5);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                    $$$"""
+                    {"0":{"DateStamp":"{{{observed:yyyy-MM-dd}}}","TimeStamp":"{{{observed:HH:mm:ss}}}",
+                    "R":{"Scale":"2"},"S":{"Scale":1},"G":{"Scale":3}},
+                    "1":{"R":{"Scale":"5"},"S":{"Scale":"5"},"G":{"Scale":"5"}} }
+                    """) };
+            }
+            Assert.Equal("api.resend.com", request.RequestUri.Host);
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            var text = body.RootElement.GetProperty("text").GetString()!;
+            Assert.Contains("R2", text);
+            Assert.Contains("G3", text);
+            Assert.DoesNotContain("S5", text);
+            Assert.DoesNotContain("Diameter", text);
+            sent++;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"id\":\"confirmed\"}") };
+        });
+        AutomaticAlertProcessor Restart() => Processor(store, handler, new NotificationHistoryService(HistoryPath),
+            new SpaceWeather(new WeatherClients(handler), clock, new ConfigurationBuilder().Build(), NullLogger<SpaceWeather>.Instance), clock);
+        await Restart().CheckDueAsync(TimeSpan.FromMinutes(15), default);
+        Assert.Null(store.Get(subscription.Id)!.LastError);
+        Assert.Equal(2, new NotificationHistoryService(HistoryPath).GetHistory().Count);
+        clock.Now += TimeSpan.FromMinutes(20);
+        store.Save(null, settings);
+        await Restart().CheckDueAsync(TimeSpan.FromMinutes(15), default);
+        Assert.Equal(1, sent);
+    }
+
+    [Fact]
     public async Task ScheduledKpAlertsRetryAndDeduplicateWithoutRequestingAsteroids()
     {
         var store = new AlertSubscriptionStore(SubscriptionsPath);
@@ -246,6 +291,28 @@ public class AutomaticAlertTests : IDisposable
             ]
         };
         Assert.Equal("123", Assert.Single(new AlertEvaluationService().Evaluate(dashboard, settings)).ObjectId);
+    }
+
+    [Fact]
+    public void StandaloneSpeedAndUpcomingRulesRespectExactEncounterTime()
+    {
+        var now = new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+        var settings = Settings("observer@example.org");
+        settings.EnableVeryClose = false;
+        settings.AlertMinimumVelocityKmS = 15;
+        settings.AlertUpcomingWithinDays = 1;
+        var dashboard = new DashboardResponse { Objects = [
+            new() { Id = "past", VelocityKilometersPerSecond = 15, CloseApproachEpochMs = now.AddSeconds(-1).ToUnixTimeMilliseconds() },
+            new() { Id = "future", VelocityKilometersPerSecond = 2, CloseApproachEpochMs = now.AddDays(1).ToUnixTimeMilliseconds() },
+            new() { Id = "late", VelocityKilometersPerSecond = 2, CloseApproachEpochMs = now.AddDays(1).AddSeconds(1).ToUnixTimeMilliseconds() },
+            new() { Id = "unknown", VelocityKilometersPerSecond = 2 }
+        ] };
+        var alerts = new AlertEvaluationService().Evaluate(dashboard, settings, now);
+        Assert.Equal(2, alerts.Count);
+        Assert.Contains(alerts, alert => alert.ObjectId == "past" && alert.RuleType == AlertRuleType.HighVelocity);
+        Assert.Contains(alerts, alert => alert.ObjectId == "future" && alert.RuleType == AlertRuleType.UpcomingApproach);
+        Assert.True(settings.HasAsteroidRules());
+        Assert.Null(AlertSettingsValidation.Normalize(settings));
     }
 
     [Fact]

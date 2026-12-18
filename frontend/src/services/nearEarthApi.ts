@@ -23,6 +23,11 @@ export interface EmailAlertSettings {
   minDiameterMeters?: number | null;
   minVelocityKmS?: number | null;
   minimumKp?: number | null;
+  minimumRadioBlackout?: number | null;
+  minimumSolarRadiation?: number | null;
+  minimumGeomagneticStorm?: number | null;
+  alertMinimumVelocityKmS?: number | null;
+  alertUpcomingWithinDays?: number | null;
 }
 
 export interface NeoAlert {

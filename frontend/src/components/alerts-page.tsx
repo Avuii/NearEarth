@@ -28,6 +28,7 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { Input } from "./ui/input";
+import { useApproachClock } from "./approach-status";
 
 interface AlertsPageProps {
   lang: Language;
@@ -35,7 +36,7 @@ interface AlertsPageProps {
 }
 
 type AlertLanguage = "pl" | "en";
-type RuleId = "close" | "pha" | "large";
+type RuleId = "close" | "pha" | "large" | "speed" | "upcoming";
 type NumericFilter = "maxDistanceLd" | "minDiameterMeters" | "minVelocityKmS";
 
 const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -51,7 +52,18 @@ const defaultPreferences = {
   minDiameterMeters: "",
   minVelocityKmS: "",
   minimumKp: "",
+  minimumRadioBlackout: "",
+  minimumSolarRadiation: "",
+  minimumGeomagneticStorm: "",
+  alertMinimumVelocityKmS: "",
+  alertUpcomingWithinDays: "",
 };
+const scaleLabels = {
+  minimumRadioBlackout: { pl: "Zakłócenia radiowe (R)", en: "Radio blackouts (R)" },
+  minimumSolarRadiation: { pl: "Burze radiacyjne (S)", en: "Solar radiation storms (S)" },
+  minimumGeomagneticStorm: { pl: "Burze geomagnetyczne (G)", en: "Geomagnetic storms (G)" },
+};
+const scaleKeys = Object.keys(scaleLabels) as Array<keyof typeof scaleLabels>;
 const filterLabels: Record<NumericFilter, Record<Language, string>> = {
   maxDistanceLd: { pl: "Maks. odległość (LD)", en: "Maximum distance (LD)" },
   minDiameterMeters: { pl: "Min. średnica (m)", en: "Minimum diameter (m)" },
@@ -110,7 +122,7 @@ const copy = {
     enabled: "Enabled",
     disabled: "Disabled",
     automaticTitle: "Automatic email alerts",
-    automaticHint: "Receive one digest with new matching flybys at the scheduled time. The server skips empty digests.",
+    automaticHint: "Receive one digest with matching flybys and space weather observations at the scheduled time. The server skips empty digests.",
     enableAutomatic: "Save and enable automatic alerts",
     updateAutomatic: "Save rule changes",
     disableAutomatic: "Disable automatic alerts",
@@ -176,7 +188,7 @@ const copy = {
     enabled: "Włączone",
     disabled: "Wyłączone",
     automaticTitle: "Automatyczne alerty e-mail",
-    automaticHint: "Otrzymasz jeden zbiorczy e-mail o ustalonej porze z nowymi pasującymi przelotami. Serwer pomija puste zestawienia.",
+    automaticHint: "Otrzymasz jeden zbiorczy e-mail o ustalonej porze z pasującymi przelotami i obserwacjami pogody kosmicznej. Serwer pomija puste zestawienia.",
     enableAutomatic: "Zapisz i włącz automatyczne alerty",
     updateAutomatic: "Zapisz zmiany reguł",
     disableAutomatic: "Wyłącz automatyczne alerty",
@@ -205,6 +217,7 @@ const copy = {
 };
 
 export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
+  const now = useApproachClock();
   const t = translations[lang];
   const c = copy[lang];
   const [preferences, setPreferences] = useState(defaultPreferences);
@@ -275,6 +288,11 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
       minDiameterMeters: preferences.minDiameterMeters ? Number(preferences.minDiameterMeters) : null,
       minVelocityKmS: preferences.minVelocityKmS ? Number(preferences.minVelocityKmS) : null,
       minimumKp: preferences.minimumKp ? Number(preferences.minimumKp) : null,
+      minimumRadioBlackout: preferences.minimumRadioBlackout ? Number(preferences.minimumRadioBlackout) : null,
+      minimumSolarRadiation: preferences.minimumSolarRadiation ? Number(preferences.minimumSolarRadiation) : null,
+      minimumGeomagneticStorm: preferences.minimumGeomagneticStorm ? Number(preferences.minimumGeomagneticStorm) : null,
+      alertMinimumVelocityKmS: preferences.alertMinimumVelocityKmS ? Number(preferences.alertMinimumVelocityKmS) : null,
+      alertUpcomingWithinDays: preferences.alertUpcomingWithinDays ? Number(preferences.alertUpcomingWithinDays) : null,
     };
   }
 
@@ -283,14 +301,21 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
       setFormError(c.validationEmail);
       return false;
     }
-    if (!enableVeryClose && !enableLargeObject && !enablePotentiallyHazardous && !preferences.minimumKp) {
+    if (!enableVeryClose && !enableLargeObject && !enablePotentiallyHazardous && !preferences.minimumKp &&
+        !preferences.alertMinimumVelocityKmS && !preferences.alertUpcomingWithinDays &&
+        !scaleKeys.some(key => preferences[key])) {
       setFormError(c.validationRules);
       return false;
     }
     const thresholds = [veryCloseMaxLd, largeMinDiameterMeters,
-      ...[preferences.maxDistanceLd, preferences.minDiameterMeters, preferences.minVelocityKmS].filter(Boolean).map(Number)];
+      ...[preferences.maxDistanceLd, preferences.minDiameterMeters, preferences.minVelocityKmS,
+        preferences.alertMinimumVelocityKmS].filter(Boolean).map(Number)];
     const kp = Number(preferences.minimumKp);
     if ((preferences.minimumKp && (!Number.isFinite(kp) || kp < 1 || kp > 9)) ||
+        scaleKeys.some(key => preferences[key] && (!Number.isInteger(Number(preferences[key])) ||
+          Number(preferences[key]) < 1 || Number(preferences[key]) > 5)) ||
+        (preferences.alertUpcomingWithinDays && (!Number.isInteger(Number(preferences.alertUpcomingWithinDays)) ||
+          Number(preferences.alertUpcomingWithinDays) < 1 || Number(preferences.alertUpcomingWithinDays) > preferences.days)) ||
         !preferences.deliveryTime || !Number.isInteger(preferences.days) ||
         preferences.days < 1 || preferences.days > 30 ||
         thresholds.some((value) => !Number.isFinite(value) || value <= 0)) {
@@ -373,6 +398,11 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
             minDiameterMeters: settings.minDiameterMeters?.toString() ?? "",
             minVelocityKmS: settings.minVelocityKmS?.toString() ?? "",
             minimumKp: settings.minimumKp?.toString() ?? "",
+            minimumRadioBlackout: settings.minimumRadioBlackout?.toString() ?? "",
+            minimumSolarRadiation: settings.minimumSolarRadiation?.toString() ?? "",
+            minimumGeomagneticStorm: settings.minimumGeomagneticStorm?.toString() ?? "",
+            alertMinimumVelocityKmS: settings.alertMinimumVelocityKmS?.toString() ?? "",
+            alertUpcomingWithinDays: settings.alertUpcomingWithinDays?.toString() ?? "",
           });
           initializeForm = false;
         }
@@ -498,7 +528,9 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
       enablePotentiallyHazardous,
       veryCloseMaxLd,
       largeMinDiameterMeters,
-    });
+      alertMinimumVelocityKmS: preferences.alertMinimumVelocityKmS ? Number(preferences.alertMinimumVelocityKmS) : null,
+      alertUpcomingWithinDays: preferences.alertUpcomingWithinDays ? Number(preferences.alertUpcomingWithinDays) : null,
+    }, now);
   }, [
     dashboardData,
     preferences,
@@ -507,6 +539,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
     enablePotentiallyHazardous,
     veryCloseMaxLd,
     largeMinDiameterMeters,
+    now,
   ]);
 
   const highPriority = currentAlerts.filter(
@@ -758,6 +791,23 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
               </div>
             </fieldset>
 
+            <fieldset className="space-y-2 rounded-xl border border-border p-4">
+              <legend className="px-2 text-sm font-medium">{lang === "pl" ? "Dodatkowe reguły asteroid" : "Additional asteroid rules"}</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="space-y-1 text-sm text-muted-foreground">
+                  <span>{lang === "pl" ? "Alert od prędkości (km/s)" : "Alert minimum speed (km/s)"}</span>
+                  <Input type="number" min="0.01" step="any" value={preferences.alertMinimumVelocityKmS}
+                    onChange={event => updatePreference("alertMinimumVelocityKmS", event.target.value)} />
+                </label>
+                <label className="space-y-1 text-sm text-muted-foreground">
+                  <span>{lang === "pl" ? "Alert o przelocie w ciągu dni" : "Alert for approach within days"}</span>
+                  <Input type="number" min={1} max={preferences.days} step={1} value={preferences.alertUpcomingWithinDays}
+                    onChange={event => updatePreference("alertUpcomingWithinDays", event.target.value)} />
+                </label>
+              </div>
+              <p className="text-xs text-muted-foreground">{lang === "pl" ? "Puste pola wyłączają reguły. Czas przelotu musi być znany i mieścić się w wybranym zakresie danych." : "Leave fields blank to disable the rules. Encounter time must be known and within the selected data window."}</p>
+            </fieldset>
+
             <div className="rounded-xl border border-cyan-300/15 bg-cyan-300/5 p-4 text-sm leading-relaxed text-muted-foreground">
               {c.deliveryHint}
             </div>
@@ -772,6 +822,19 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
               <p className="text-xs text-muted-foreground">{lang === "pl"
                 ? "Puste pole wyłącza regułę. W zaplanowanej porze sprawdzamy najnowszy szacunek NOAA SWPC z ostatnich 6 godzin."
                 : "Leave blank to disable the rule. At your scheduled time, the server checks the latest NOAA SWPC estimate from the past six hours."}</p>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {scaleKeys.map(key => <label key={key} className="block space-y-1 text-sm text-muted-foreground">
+                  <span>{scaleLabels[key][lang]}</span>
+                  <select className="block h-10 w-full rounded-lg border border-border bg-background px-2 text-foreground"
+                    value={preferences[key]} onChange={event => updatePreference(key, event.target.value)}>
+                    <option value="">{lang === "pl" ? "Wyłączony" : "Off"}</option>
+                    {[1, 2, 3, 4, 5].map(level => <option key={level} value={level}>{level}+</option>)}
+                  </select>
+                </label>)}
+              </div>
+              <p className="text-xs text-muted-foreground">{lang === "pl"
+                ? "Reguły R/S/G sprawdzają obserwacje NOAA, maksymalnie jeden e-mail na poziom skali dziennie."
+                : "R/S/G rules use NOAA observations, with at most one email per scale level per UTC day."}</p>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-medium text-foreground">{c.automaticTitle}</p>
                 <Badge variant={subscription?.enabled ? "success" : "outline"}>
@@ -839,7 +902,8 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
               <Button
                 className="h-auto min-h-10 w-full py-2"
                 onClick={handleSendAlerts}
-                disabled={isChecking || isSavingSubscription || (!enableVeryClose && !enableLargeObject && !enablePotentiallyHazardous)}
+                disabled={isChecking || isSavingSubscription || (!enableVeryClose && !enableLargeObject && !enablePotentiallyHazardous &&
+                  !preferences.alertMinimumVelocityKmS && !preferences.alertUpcomingWithinDays)}
               >
                 {isChecking ? (
                   <RefreshCw className="h-4 w-4 animate-spin" />
@@ -941,9 +1005,27 @@ function buildAlerts(
     enablePotentiallyHazardous: boolean;
     veryCloseMaxLd: number;
     largeMinDiameterMeters: number;
-  }
+    alertMinimumVelocityKmS: number | null;
+    alertUpcomingWithinDays: number | null;
+  },
+  now: number
 ): AlertItem[] {
   const result: AlertItem[] = [];
+
+  for (const item of objects) {
+    if (settings.alertMinimumVelocityKmS !== null && settings.alertMinimumVelocityKmS > 0 &&
+        item.velocityKilometersPerSecond >= settings.alertMinimumVelocityKmS) {
+      result.push({ id: "speed-" + item.id, ruleId: "speed", title: "High relative velocity",
+        titlePL: "Duża prędkość względna", description: item.name, descriptionPL: item.name,
+        level: "medium", time: formatDate(item.closeApproachDate) });
+    }
+    if (settings.alertUpcomingWithinDays !== null && item.closeApproachEpochMs &&
+        item.closeApproachEpochMs > now && item.closeApproachEpochMs <= now + settings.alertUpcomingWithinDays * 86400000) {
+      result.push({ id: "upcoming-" + item.id, ruleId: "upcoming", title: "Upcoming approach",
+        titlePL: "Nadchodzący przelot", description: item.name, descriptionPL: item.name,
+        level: "medium", time: formatDate(item.closeApproachDate) });
+    }
+  }
 
   if (settings.enableVeryClose) {
     objects

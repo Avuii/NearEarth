@@ -18,6 +18,7 @@ public class AutomaticAlertProcessor(
         var feeds = new Dictionary<(string Date, int Days), Task<DashboardResponse>>();
         var startedAtUtc = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         Task<SourceSnapshot<SpaceWeather.ProductData>>? kpFeed = null;
+        Task<SourceSnapshot<SpaceWeather.ProductData>>? scalesFeed = null;
         foreach (var subscription in subscriptions.GetDue(startedAtUtc, interval))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -37,8 +38,8 @@ public class AutomaticAlertProcessor(
                         feeds.Add(key, feed);
                     }
 
-                    try { alerts.AddRange(evaluationService.Evaluate(await feed, settings)); }
-                    catch (Exception ex) when (settings.MinimumKp.HasValue && !cancellationToken.IsCancellationRequested &&
+                    try { alerts.AddRange(evaluationService.Evaluate(await feed, settings, startedAtUtc)); }
+                    catch (Exception ex) when (settings.HasWeatherRules() && !cancellationToken.IsCancellationRequested &&
                         ex is HttpRequestException or IOException or System.Text.Json.JsonException or OperationCanceledException)
                     {
                         sourceFailed = true;
@@ -52,6 +53,20 @@ public class AutomaticAlertProcessor(
                         ? PlanetaryKpObservation.Latest(snapshot.Data.Value, startedAtUtc) : null;
                     if (observation is null) sourceFailed = true;
                     else if (observation.Kp >= threshold) alerts.Add(observation.CreateAlert(startedAtUtc));
+                }
+                if (settings.HasScaleRules())
+                {
+                    scalesFeed ??= weather?.GetAsync("scales", cancellationToken);
+                    var snapshot = scalesFeed is null ? null : await scalesFeed;
+                    foreach (var (scale, minimum) in new[] { ("R", settings.MinimumRadioBlackout),
+                        ("S", settings.MinimumSolarRadiation), ("G", settings.MinimumGeomagneticStorm) })
+                    {
+                        if (!minimum.HasValue) continue;
+                        var observation = snapshot is { Status: "available", Data: not null }
+                            ? NoaaScaleObservation.Read(snapshot.Data.Value, scale, startedAtUtc) : null;
+                        if (observation is null) sourceFailed = true;
+                        else if (observation.Level >= minimum.Value) alerts.Add(observation.CreateAlert(startedAtUtc));
+                    }
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 var current = subscriptions.Get(subscription.Id);

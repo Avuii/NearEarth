@@ -16,4 +16,5 @@ public class NeoAlert
     public string Severity { get; set; } = "";
     public DateTimeOffset? ObservedAtUtc { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+    public bool IsWeatherAlert() => RuleType is AlertRuleType.PlanetaryKp or AlertRuleType.NoaaScale;
 }
