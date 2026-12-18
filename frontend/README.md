@@ -1,73 +1,43 @@
-# React + TypeScript + Vite
+# NearEarth frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+## Docker Desktop
 
-Currently, two official plugins are available:
+On Windows, double-click [Start-NearEarth.cmd](../Start-NearEarth.cmd) from the repository root. It starts Docker Desktop if needed, starts both Linux containers, waits for the API health check through the web server, and opens `http://localhost:5173`. The direct API is available on `http://localhost:5272`. Docker builds the app, so local Node.js and .NET installations are optional.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Run `Start-NearEarth.cmd stop` to stop the containers. Use `NEAREARTH_WEB_PORT` and `NEAREARTH_API_PORT` to select different ports if needed. The launcher mounts existing development settings and project user secrets read-only. For container-specific settings, copy [.env.docker.example](../.env.docker.example) to `.env.docker` at the repository root. The API defaults to NASA's public `DEMO_KEY`, which has lower request limits. The existing `App_Data` directory is shared with the backend container.
 
-## React Compiler
+## Local development
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Run the existing ASP.NET Core application and this frontend in separate terminals. Use .NET 10 and Node.js 22.12 or newer.
 
-## Expanding the ESLint configuration
+From the repository root, configure the NASA NeoWs key and start the API.
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```powershell
+dotnet user-secrets set "Nasa:ApiKey" "YOUR_NASA_API_KEY" --project backend/NearEarth.Api
+dotnet run --project backend/NearEarth.Api --launch-profile http
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Start Vite in a second terminal.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```powershell
+cd frontend
+npm ci
+npm run dev
 ```
+
+Open [NearEarth](http://localhost:5173). The development API defaults to `http://localhost:5272`. For a different API origin, copy `.env.example` to `.env`, set `VITE_API_URL`, then restart Vite. Set a public HTTPS API origin and configure backend CORS for the deployed frontend origin when building for HTTPS.
+
+The regular application is served from `frontend`. The GitHub Pages workflow builds the existing showcase from `demo`.
+
+From `frontend`, run the following checks.
+
+```powershell
+npm run typecheck
+npm test
+npm run build
+npm audit
+```
+
+To run the browser regression test, install Chromium with `npx playwright-core install chromium` or point `NEAREARTH_BROWSER_PATH` to an installed Chromium-based browser. Run `npm run test:browser` from `frontend`. The test serves Vite on port 5180 and intercepts API requests with fixtures.
+
+See [monitoring architecture, source configuration, and API references](../docs/MONITORING.md).

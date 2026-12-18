@@ -30,6 +30,18 @@
 
 ---
 
+## NearEarth 2.0
+
+The full application adds a mission overview, a satellite catalog and ISS tracker, pass predictions, space weather and an educational simulation lab. The Asteroids module contains the NASA dashboard, flyby explorer and statistics.
+
+See the [full application setup](frontend/README.md), [API and scientific documentation](docs/MONITORING.md), and [implementation status](docs/NEAREARTH_2_ROADMAP.md).
+
+### Uruchamianie jednym kliknięciem w Windows
+
+Po zainstalowaniu Docker Desktop kliknij dwukrotnie [Start-NearEarth.cmd](Start-NearEarth.cmd). Skrypt uruchamia Docker Desktop w razie potrzeby, buduje oba kontenery i otwiera [NearEarth](http://localhost:5173), gdy frontend i API są gotowe. Pierwsze uruchomienie pobiera obrazy i zależności.
+
+Możesz zatrzymać aplikację poleceniem `Start-NearEarth.cmd stop`. Subskrypcje i historia powiadomień pozostają w `backend/NearEarth.Api/App_Data`. Opcjonalne ustawienia kontenera opisano w [instrukcji konfiguracji](frontend/README.md#docker-desktop).
+
 ## Application Preview
 
 <p align="center">
@@ -123,8 +135,116 @@ flowchart LR
     Worker --> NASA
     Worker --> Mail["Resend / SMTP"]
 
+<<<<<<< Updated upstream
     Demo["GitHub Pages Demo"] --> Samples["Bundled Sample Data"]
     Demo --> Simulated["Simulated Email Actions"]
+=======
+The dashboard shows the most important information from NASA NeoWs:
+
+- number of objects in the next 7 days,
+- number of objects in the next 30 days,
+- closest upcoming flyby,
+- largest estimated object,
+- fastest object,
+- number of potentially hazardous asteroids,
+- flybys over time chart,
+- distance vs date chart,
+- top closest approaches,
+- recent generated alerts,
+- active watchlist preview,
+- manual refresh and the time of the last successful NASA data fetch.
+
+Manual refresh requests fresh NASA data. Reading a cached response preserves the original fetch time.
+
+---
+
+### 🔎 Flyby Explorer
+
+The flyby page allows browsing current NASA NeoWs close approach data.
+
+Available features:
+
+- list of upcoming asteroid close approaches,
+- filtering by all objects, close approaches and PHA objects,
+- search by asteroid name,
+- sorting by closest distance,
+- watchlist actions,
+- table with distance, velocity, estimated diameter and PHA flag.
+
+---
+
+### ☄️ Asteroid Details
+
+Each asteroid can be opened in a details view.
+
+The details view uses NASA NeoWs lookup data and displays:
+
+- asteroid name,
+- NASA/JPL identifier,
+- estimated diameter,
+- closest approach date,
+- miss distance,
+- relative velocity,
+- orbit class if available,
+- PHA status,
+- NASA JPL source link.
+
+---
+
+### ⭐ Watchlist
+
+Users can add selected asteroids to a watchlist.
+
+Current behavior:
+
+- add or remove an asteroid from the watchlist,
+- show watched objects from the current NASA data range,
+- display closest watched distance,
+- display watched PHA count.
+
+The watchlist is saved in the current browser.
+
+---
+
+### 🚨 Alerts
+
+The Alerts page supports rules for close approach distance, estimated diameter and NASA's potentially hazardous asteroid (PHA) flag. The dashboard preview also highlights fast flybys.
+
+In Alerts, set the recipient, language and rules, then choose daily delivery or weekly delivery on Mondays. Choose a delivery time and time zone. The server sends one digest with new matching approaches and skips empty digests. If the scheduled time has passed, the server can catch up within the same day or week. Existing subscriptions without a schedule use 09:00 Europe/Warsaw daily.
+
+Filter by object name or NASA ID, PHA flag, maximum distance, minimum diameter, minimum speed and a forecast range of 1–30 days. An approach must pass every additional filter and match at least one enabled rule. Manual sending retains its own per-check email limit. The backend stores subscriptions and successful send history in `backend/NearEarth.Api/App_Data/`. Automatic checks continue while the backend runs, even with the browser closed.
+
+---
+
+### 📈 Charts and 3D Preview
+
+The app includes several visual views:
+
+- flybys over time,
+- distance vs date scatter plot,
+- closest objects table,
+- simplified 3D Solar System preview,
+- asteroid belt reference,
+- fullscreen object preview,
+- camera focus on selected asteroid.
+
+---
+
+### 📚 Search and Education
+
+Global search finds asteroids, pages and learning topics. The education section explains NEO terminology, measurements, asteroid types and the Solar System in English and Polish.
+
+---
+
+## 🛰️ Data Sources
+
+### NASA NeoWs
+
+The main data source is NASA NeoWs:
+
+```text
+https://api.nasa.gov/
+>>>>>>> Stashed changes
 ```
 
 ### Data and Alert Processing
@@ -253,7 +373,18 @@ In operating-system environment variables, replace configuration colons with dou
 > [!IMPORTANT]
 > Do not commit `.env`, API keys, email passwords, provider tokens, or locally saved alert recipients. Variables with the `VITE_` prefix are bundled into the frontend and **must not contain secrets**.
 
+<<<<<<< Updated upstream
 ### Backend API
+=======
+| Backend setting | Purpose |
+|---|---|
+| `Nasa:ApiKey` | NASA NeoWs API key |
+| `Email:Provider` | `Resend` or `Smtp` |
+| `Email:ResendApiKey` and `Email:From` | Resend API key and sender address |
+| `Email:Smtp:Host` and `Email:Smtp:Port` | SMTP server and STARTTLS port, defaulting to `smtp.gmail.com` and `587` |
+| `Email:Smtp:Username` and `Email:Smtp:Password` | SMTP sender address and credential, such as a Gmail app password |
+| `Email:CheckIntervalMinutes` | Delay before retrying a failed automatic check, defaulting to 15 minutes |
+>>>>>>> Stashed changes
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
@@ -294,7 +425,11 @@ node --test frontend/tests/data-sync.test.cjs
 
 The backend tests cover alert validation, delivery results, scheduled checks, JSON persistence, and duplicate prevention. Frontend tests cover validation and restoring the last successful sync timestamp. A previously reported local run passed **24 backend tests and 5 frontend tests**; this is not a claim about the latest CI status.
 
+<<<<<<< Updated upstream
 ### Build Verification
+=======
+Run `npm run build` in `frontend/` to type-check and bundle the full application.
+>>>>>>> Stashed changes
 
 ```bash
 cd frontend
@@ -316,6 +451,7 @@ npm run build
 > [!WARNING]
 > NearEarth is an educational visualization, not an official asteroid hazard-warning system. For authoritative assessments, refer to [NASA CNEOS](https://cneos.jpl.nasa.gov/) and [JPL](https://ssd.jpl.nasa.gov/).
 
+<<<<<<< Updated upstream
 ## Project Status & Roadmap
 
 **Status:** Active development.
@@ -354,6 +490,11 @@ npm run build
 - [ ] Deploy the backend and connect a public frontend to live NASA data.
 - [ ] Add authentication and a server-side watchlist synchronized across devices.
 - [ ] Replace local JSON alert storage with database persistence.
+=======
+- [ ] Deploy the API and connect a public version of the frontend to live data.
+- [ ] Add accounts and authentication, with a server-side watchlist that follows the user across devices.
+- [ ] Add database storage for alert subscriptions and send history.
+>>>>>>> Stashed changes
 - [ ] Connect the Stats tab to live NASA data.
 - [ ] Add an independent scheduled NASA data sync and persistent sync log.
 - [ ] Integrate JPL SBDB as a live backend source.

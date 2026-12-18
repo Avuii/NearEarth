@@ -7,6 +7,7 @@ public class DashboardNeoItem
     public string NasaJplUrl { get; set; } = "";
     public string CloseApproachDate { get; set; } = "";
     public string CloseApproachDateFull { get; set; } = "";
+    public long? CloseApproachEpochMs { get; set; }
     public double AbsoluteMagnitudeH { get; set; }
     public double DiameterMinMeters { get; set; }
     public double DiameterMaxMeters { get; set; }

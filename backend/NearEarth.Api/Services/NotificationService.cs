@@ -40,16 +40,19 @@ public class NotificationService
         try
         {
             var recipient = settings.Email.Trim().ToLowerInvariant();
-            var pending = alerts
+            var pending = alerts.Where(alert => alert.RuleType != AlertRuleType.PlanetaryKp)
                 .GroupBy(alert => (alert.ObjectId, alert.CloseApproachDate))
                 .Select(group => CombineRules(group.ToList()))
                 .Where(alert => !_historyService.WasSent(ApproachKey(recipient, alert)) &&
                     !Enum.GetValues<AlertRuleType>().Any(rule => _historyService.WasSent(
                         $"{recipient}_{AlertEvaluationService.BuildAlertId(alert.ObjectId, alert.CloseApproachDate, rule)}")))
                 .ToList();
+            pending.AddRange(alerts.Where(alert => alert.RuleType == AlertRuleType.PlanetaryKp)
+                .DistinctBy(alert => alert.AlertId)
+                .Where(alert => !_historyService.WasSent(DeliveryKey(recipient, alert))));
             if (pending.Count == 0 || shouldContinue?.Invoke() == false) return null;
             var result = await _emailSender.SendDigestAsync(pending, settings.Email, settings.Language, cancellationToken);
-            if (result.Success) _historyService.MarkAsSent(pending.Select(alert => (ApproachKey(recipient, alert), alert)));
+            if (result.Success) _historyService.MarkAsSent(pending.Select(alert => (DeliveryKey(recipient, alert), alert)));
             return result;
         }
         finally
@@ -70,6 +73,9 @@ public class NotificationService
 
     private static string ApproachKey(string recipient, NeoAlert alert) =>
         $"{recipient}_approach_{alert.ObjectId}_{alert.CloseApproachDate}";
+
+    private static string DeliveryKey(string recipient, NeoAlert alert) => alert.RuleType == AlertRuleType.PlanetaryKp
+        ? $"{recipient}_{alert.AlertId}" : ApproachKey(recipient, alert);
 
     private async Task<List<NotificationResult>> SendPendingAlertsAsync(
         List<NeoAlert> alerts,

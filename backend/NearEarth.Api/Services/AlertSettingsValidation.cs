@@ -16,6 +16,8 @@ public static class AlertSettingsValidation
             !double.IsFinite(settings.LargeMinDiameterMeters) || settings.LargeMinDiameterMeters <= 0)
             return "Alert thresholds must be positive numbers";
         if (settings.MaxEmailsPerCheck < 1 || settings.MaxEmailsPerCheck > 20) settings.MaxEmailsPerCheck = 10;
+        if (settings.MinimumKp is double kp && (!double.IsFinite(kp) || kp is < 1 or > 9))
+            return "Minimum Kp must be between 1 and 9";
         if (settings.Frequency is not ("daily" or "weekly")) return "Choose daily or weekly delivery";
         if (string.IsNullOrWhiteSpace(settings.TimeZoneId) ||
             !TimeZoneInfo.TryFindSystemTimeZoneById(settings.TimeZoneId, out _)) return "Choose a valid time zone";

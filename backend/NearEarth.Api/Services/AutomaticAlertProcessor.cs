@@ -1,3 +1,5 @@
+using NearEarth.Api.Features;
+using NearEarth.Api.Models.Alerts;
 using NearEarth.Api.Models.Dashboard;
 
 namespace NearEarth.Api.Services;
@@ -7,39 +9,64 @@ public class AutomaticAlertProcessor(
     DashboardService dashboardService,
     AlertEvaluationService evaluationService,
     NotificationService notificationService,
-    ILogger<AutomaticAlertProcessor> logger)
+    ILogger<AutomaticAlertProcessor> logger,
+    SpaceWeather? weather = null,
+    TimeProvider? clock = null)
 {
     public async Task CheckDueAsync(TimeSpan interval, CancellationToken cancellationToken)
     {
         var feeds = new Dictionary<(string Date, int Days), Task<DashboardResponse>>();
-        var startedAtUtc = DateTime.UtcNow;
+        var startedAtUtc = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        Task<SourceSnapshot<SpaceWeather.ProductData>>? kpFeed = null;
         foreach (var subscription in subscriptions.GetDue(startedAtUtc, interval))
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 var settings = subscription.Settings;
-                var localDate = TimeZoneInfo.ConvertTimeFromUtc(startedAtUtc, TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId));
-                var key = (localDate.ToString("yyyy-MM-dd"), settings.Days);
-                if (!feeds.TryGetValue(key, out var feed))
+                var alerts = new List<NeoAlert>();
+                var sourceFailed = false;
+                if (settings.HasAsteroidRules())
                 {
-                    feed = dashboardService.GetDashboardRangeAsync(key.Item1, settings.Days,
-                        forceRefresh: true, cancellationToken: cancellationToken);
-                    feeds.Add(key, feed);
-                }
+                    var localDate = TimeZoneInfo.ConvertTimeFromUtc(startedAtUtc, TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId));
+                    var key = (localDate.ToString("yyyy-MM-dd"), settings.Days);
+                    if (!feeds.TryGetValue(key, out var feed))
+                    {
+                        feed = dashboardService.GetDashboardRangeAsync(key.Item1, settings.Days,
+                            forceRefresh: true, cancellationToken: cancellationToken);
+                        feeds.Add(key, feed);
+                    }
 
-                var dashboard = await feed;
+                    try { alerts.AddRange(evaluationService.Evaluate(await feed, settings)); }
+                    catch (Exception ex) when (settings.MinimumKp.HasValue && !cancellationToken.IsCancellationRequested &&
+                        ex is HttpRequestException or IOException or System.Text.Json.JsonException or OperationCanceledException)
+                    {
+                        sourceFailed = true;
+                    }
+                }
+                if (settings.MinimumKp is double threshold)
+                {
+                    kpFeed ??= weather?.GetAsync("kp", cancellationToken);
+                    var snapshot = kpFeed is null ? null : await kpFeed;
+                    var observation = snapshot is { Status: "available", Data: not null }
+                        ? PlanetaryKpObservation.Latest(snapshot.Data.Value, startedAtUtc) : null;
+                    if (observation is null) sourceFailed = true;
+                    else if (observation.Kp >= threshold) alerts.Add(observation.CreateAlert(startedAtUtc));
+                }
+                cancellationToken.ThrowIfCancellationRequested();
                 var current = subscriptions.Get(subscription.Id);
                 if (current == null || !current.Enabled || current.UpdatedAtUtc != subscription.UpdatedAtUtc) continue;
 
-                var alerts = evaluationService.Evaluate(dashboard, settings);
                 var result = await notificationService.SendDigestAsync(alerts, settings, cancellationToken, () =>
                 {
                     var latest = subscriptions.Get(subscription.Id);
                     return latest?.Enabled == true && latest.UpdatedAtUtc == subscription.UpdatedAtUtc;
                 });
-                subscriptions.CompleteCheck(subscription, startedAtUtc, result?.Success == true,
-                    result?.Success == false ? result.Message : null);
+                var error = result?.Success == false ? result.Message : sourceFailed
+                    ? settings.Language == "pl" ? "Brak aktualnych danych z części źródeł. Sprawdzimy ponownie." :
+                        "Fresh data was unavailable from one or more sources. The check will retry."
+                    : null;
+                subscriptions.CompleteCheck(subscription, startedAtUtc, result?.Success == true, error);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

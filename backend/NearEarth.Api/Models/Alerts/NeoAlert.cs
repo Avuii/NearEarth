@@ -14,5 +14,6 @@ public class NeoAlert
     public string ReasonEn { get; set; } = "";
     public string ReasonPl { get; set; } = "";
     public string Severity { get; set; } = "";
+    public DateTimeOffset? ObservedAtUtc { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }

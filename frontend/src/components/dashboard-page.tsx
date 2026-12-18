@@ -7,9 +7,10 @@ import {
   Rocket,
   Zap,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Language, translations } from "../lib/i18n";
-import { getDashboardData, getDashboardRangeData } from "../services/nearEarthApi";
+import { getAsteroidById, getDashboardData, getDashboardRangeData } from "../services/nearEarthApi";
 import type { DashboardNeoItem, DashboardResponse } from "../types/dashboard";
 import { AlertsPanel } from "./alerts-panel";
 import { FlybyChart } from "./flyby-chart";
@@ -38,12 +39,27 @@ export function DashboardPage({
   onOpenFlybys,
 }: DashboardPageProps) {
   const t = translations[lang];
+  const [params] = useSearchParams();
+  const focusId = params.get("focus");
+  const [focusedObject, setFocusedObject] = useState<{ id: string } | null>(null);
+  useEffect(() => {
+    if (!focusId || !/^\d+$/.test(focusId)) return;
+    let mounted = true;
+    getAsteroidById(focusId).then(object => {
+      if (mounted && object?.id === focusId) setFocusedObject(object);
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, [focusId]);
 
   const [dashboardData, setDashboardData] = useState<DashboardResponse | null>(null);
   const [dashboard30Data, setDashboard30Data] = useState<DashboardResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const sceneObjects = useMemo(() => {
+    const objects = dashboardData?.objects ?? [];
+    return focusedObject?.id === focusId ? [...objects.filter(item => item.id !== focusId), focusedObject] : objects;
+  }, [dashboardData, focusedObject, focusId]);
 
   const loadDashboardData = useCallback(async (initialLoad = false) => {
     try {
@@ -241,7 +257,7 @@ export function DashboardPage({
           </div>
         </div>
 
-        <OrbitalVisualization apiAsteroids={dashboardData.objects} />
+        <OrbitalVisualization lang={lang} focusId={focusId} apiAsteroids={sceneObjects} />
       </section>
 
       <section className="mb-8 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">

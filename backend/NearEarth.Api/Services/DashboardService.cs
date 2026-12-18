@@ -159,6 +159,7 @@ public class DashboardService
             NasaJplUrl = neo.NasaJplUrl,
             CloseApproachDate = approach.CloseApproachDate,
             CloseApproachDateFull = approach.CloseApproachDateFull,
+            CloseApproachEpochMs = approach.EpochDateCloseApproach > 0 ? approach.EpochDateCloseApproach : null,
             AbsoluteMagnitudeH = neo.AbsoluteMagnitudeH,
             DiameterMinMeters = Math.Round(diameterMin, 2),
             DiameterMaxMeters = Math.Round(diameterMax, 2),

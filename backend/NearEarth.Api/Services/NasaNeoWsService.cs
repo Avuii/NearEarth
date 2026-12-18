@@ -81,8 +81,7 @@ public class NasaNeoWsService
 
         if (!response.IsSuccessStatusCode)
         {
-            var message = await response.Content.ReadAsStringAsync();
-            throw new HttpRequestException(message, null, response.StatusCode);
+            throw new HttpRequestException("NASA NeoWs returned an unsuccessful response.", null, response.StatusCode);
         }
 
         return await response.Content.ReadAsStringAsync();

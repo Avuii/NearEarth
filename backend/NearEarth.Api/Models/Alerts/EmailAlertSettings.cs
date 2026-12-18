@@ -20,4 +20,6 @@ public class EmailAlertSettings
     public double? MaxDistanceLd { get; set; }
     public double? MinDiameterMeters { get; set; }
     public double? MinVelocityKmS { get; set; }
+    public double? MinimumKp { get; set; }
+    public bool HasAsteroidRules() => EnableVeryClose || EnableLargeObject || EnablePotentiallyHazardous;
 }

@@ -1,0 +1,29 @@
+name: nearearth
+
+services:
+  api:
+    build: ./backend/NearEarth.Api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_HTTP_PORTS: "8080"
+    env_file:
+      - path: .env.docker
+        required: false
+    ports:
+      - "127.0.0.1:${NEAREARTH_API_PORT:-5272}:8080"
+    volumes:
+      - type: bind
+        source: ${NEAREARTH_DATA_DIR:-./backend/NearEarth.Api/App_Data}
+        target: /app/App_Data
+
+  web:
+    build: ./frontend
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${NEAREARTH_WEB_PORT:-5173}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ && wget -q -O /dev/null http://127.0.0.1/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20

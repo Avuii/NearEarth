@@ -28,7 +28,7 @@ public class AlertSubscriptionsController(AlertSubscriptionStore subscriptions, 
     {
         var error = AlertSettingsValidation.Normalize(settings);
         if (error != null) return BadRequest(new { message = error });
-        if (!settings.EnableVeryClose && !settings.EnableLargeObject && !settings.EnablePotentiallyHazardous)
+        if (!settings.HasAsteroidRules() && settings.MinimumKp is null)
             return BadRequest(new { message = "Enable at least one alert rule" });
 
         var subscription = subscriptions.Save(id, settings);

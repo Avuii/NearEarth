@@ -31,6 +31,7 @@ import { Input } from "./ui/input";
 
 interface AlertsPageProps {
   lang: Language;
+  section?: string;
 }
 
 type AlertLanguage = "pl" | "en";
@@ -49,6 +50,7 @@ const defaultPreferences = {
   maxDistanceLd: "",
   minDiameterMeters: "",
   minVelocityKmS: "",
+  minimumKp: "",
 };
 const filterLabels: Record<NumericFilter, Record<Language, string>> = {
   maxDistanceLd: { pl: "Maks. odległość (LD)", en: "Maximum distance (LD)" },
@@ -202,7 +204,7 @@ const copy = {
   },
 };
 
-export function AlertsPage({ lang }: AlertsPageProps) {
+export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
   const t = translations[lang];
   const c = copy[lang];
   const [preferences, setPreferences] = useState(defaultPreferences);
@@ -247,6 +249,9 @@ export function AlertsPage({ lang }: AlertsPageProps) {
     return Number(localStorage.getItem("nearearth-alert-max-emails") ?? 1);
   });
   const [history, setHistory] = useState<NeoAlert[]>([]);
+  const [historyCategory, setHistoryCategory] = useState("all");
+  const filteredHistory = history.filter(alert => historyCategory === "all" ||
+    (historyCategory === "weather") === Boolean(alert.observedAtUtc));
   const [checkResult, setCheckResult] = useState<AlertCheckResponse | null>(
     null
   );
@@ -269,6 +274,7 @@ export function AlertsPage({ lang }: AlertsPageProps) {
       maxDistanceLd: preferences.maxDistanceLd ? Number(preferences.maxDistanceLd) : null,
       minDiameterMeters: preferences.minDiameterMeters ? Number(preferences.minDiameterMeters) : null,
       minVelocityKmS: preferences.minVelocityKmS ? Number(preferences.minVelocityKmS) : null,
+      minimumKp: preferences.minimumKp ? Number(preferences.minimumKp) : null,
     };
   }
 
@@ -277,13 +283,15 @@ export function AlertsPage({ lang }: AlertsPageProps) {
       setFormError(c.validationEmail);
       return false;
     }
-    if (!enableVeryClose && !enableLargeObject && !enablePotentiallyHazardous) {
+    if (!enableVeryClose && !enableLargeObject && !enablePotentiallyHazardous && !preferences.minimumKp) {
       setFormError(c.validationRules);
       return false;
     }
     const thresholds = [veryCloseMaxLd, largeMinDiameterMeters,
       ...[preferences.maxDistanceLd, preferences.minDiameterMeters, preferences.minVelocityKmS].filter(Boolean).map(Number)];
-    if (!preferences.deliveryTime || !Number.isInteger(preferences.days) ||
+    const kp = Number(preferences.minimumKp);
+    if ((preferences.minimumKp && (!Number.isFinite(kp) || kp < 1 || kp > 9)) ||
+        !preferences.deliveryTime || !Number.isInteger(preferences.days) ||
         preferences.days < 1 || preferences.days > 30 ||
         thresholds.some((value) => !Number.isFinite(value) || value <= 0)) {
       setFormError(c.invalidFilters);
@@ -364,6 +372,7 @@ export function AlertsPage({ lang }: AlertsPageProps) {
             maxDistanceLd: settings.maxDistanceLd?.toString() ?? "",
             minDiameterMeters: settings.minDiameterMeters?.toString() ?? "",
             minVelocityKmS: settings.minVelocityKmS?.toString() ?? "",
+            minimumKp: settings.minimumKp?.toString() ?? "",
           });
           initializeForm = false;
         }
@@ -526,7 +535,7 @@ export function AlertsPage({ lang }: AlertsPageProps) {
           </p>
         </div>
 
-        <Button
+        {!section && <Button
           variant="outline"
           onClick={() =>
             document
@@ -536,18 +545,18 @@ export function AlertsPage({ lang }: AlertsPageProps) {
         >
           <Settings className="h-4 w-4" />
           {c.configure}
-        </Button>
+        </Button>}
       </section>
 
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {!section && <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Metric label={c.allAlerts} value={currentAlerts.length} />
         <Metric label={c.highPriority} value={highPriority} />
         <Metric label={c.sentHistory} value={history.length} />
         <Metric label={c.lastSent} value={checkResult?.sentCount ?? 0} />
-      </section>
+      </section>}
 
-      <section className="grid grid-cols-1 gap-6 xl:grid-cols-[1fr_0.95fr]">
-        <Card className="border-white/10 bg-black/70 p-6 backdrop-blur-xl">
+      {section !== "history" && <section className={section ? "max-w-3xl" : "grid grid-cols-1 gap-6 xl:grid-cols-[1fr_0.95fr]"}>
+        {!section && <Card className="border-white/10 bg-black/70 p-6 backdrop-blur-xl">
           <h3 className="mb-5 text-lg font-semibold text-foreground">
             {c.recentAlerts}
           </h3>
@@ -607,7 +616,7 @@ export function AlertsPage({ lang }: AlertsPageProps) {
               ))
             )}
           </div>
-        </Card>
+        </Card>}
 
         <Card
           id="email-alerts"
@@ -754,6 +763,15 @@ export function AlertsPage({ lang }: AlertsPageProps) {
             </div>
 
             <div className="space-y-3 rounded-xl border border-cyan-300/20 bg-cyan-300/5 p-4">
+              <label className="block max-w-xs space-y-1 text-sm text-muted-foreground">
+                <span>{lang === "pl" ? "Próg Kp w e-mailach automatycznych" : "Kp threshold for scheduled email"}</span>
+                <Input type="number" min={1} max={9} step="any" value={preferences.minimumKp}
+                  placeholder={lang === "pl" ? "Wyłączony" : "Off"}
+                  onChange={event => updatePreference("minimumKp", event.target.value)} />
+              </label>
+              <p className="text-xs text-muted-foreground">{lang === "pl"
+                ? "Puste pole wyłącza regułę. W zaplanowanej porze sprawdzamy najnowszy szacunek NOAA SWPC z ostatnich 6 godzin."
+                : "Leave blank to disable the rule. At your scheduled time, the server checks the latest NOAA SWPC estimate from the past six hours."}</p>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-medium text-foreground">{c.automaticTitle}</p>
                 <Badge variant={subscription?.enabled ? "success" : "outline"}>
@@ -821,7 +839,7 @@ export function AlertsPage({ lang }: AlertsPageProps) {
               <Button
                 className="h-auto min-h-10 w-full py-2"
                 onClick={handleSendAlerts}
-                disabled={isChecking || isSavingSubscription}
+                disabled={isChecking || isSavingSubscription || (!enableVeryClose && !enableLargeObject && !enablePotentiallyHazardous)}
               >
                 {isChecking ? (
                   <RefreshCw className="h-4 w-4 animate-spin" />
@@ -865,9 +883,9 @@ export function AlertsPage({ lang }: AlertsPageProps) {
             )}
           </div>
         </Card>
-      </section>
+      </section>}
 
-      <section>
+      {(!section || section === "history") && <section>
         <Card className="border-white/10 bg-black/70 p-6 backdrop-blur-xl">
           <div className="mb-5 flex items-center justify-between gap-4">
             <div>
@@ -889,19 +907,28 @@ export function AlertsPage({ lang }: AlertsPageProps) {
             </Button>
           </div>
 
-          {history.length === 0 ? (
+          {history.length > 0 && <label className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+            {lang === "pl" ? "Kategoria" : "Category"}
+            <select className="rounded border border-border bg-background p-2"
+              value={historyCategory} onChange={event => setHistoryCategory(event.target.value)}>
+              <option value="all">{lang === "pl" ? "Wszystkie" : "All"}</option>
+              <option value="asteroid">{lang === "pl" ? "Asteroidy" : "Asteroids"}</option>
+              <option value="weather">{lang === "pl" ? "Pogoda kosmiczna" : "Space weather"}</option>
+            </select>
+          </label>}
+          {filteredHistory.length === 0 ? (
             <div className="rounded-xl border border-white/10 bg-white/[0.035] p-5 text-sm text-muted-foreground">
               {c.noHistory}
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-              {history.map((alert) => (
-                <HistoryItem key={alert.alertId} alert={alert} lang={lang} />
+              {filteredHistory.map((alert, index) => (
+                <HistoryItem key={alert.alertId + ":" + index} alert={alert} lang={lang} />
               ))}
             </div>
           )}
         </Card>
-      </section>
+      </section>}
     </div>
   );
 }
@@ -1088,9 +1115,9 @@ function HistoryItem({ alert, lang }: { alert: NeoAlert; lang: Language }) {
       <div className="mb-2 flex items-start justify-between gap-3">
         <div>
           <p className="font-medium text-foreground">{alert.objectName}</p>
-          <p className="mt-1 text-xs text-muted-foreground">
+          {!alert.observedAtUtc && <p className="mt-1 text-xs text-muted-foreground">
             ID: {alert.objectId}
-          </p>
+          </p>}
         </div>
 
         <Badge variant={alert.severity === "High" ? "danger" : "warning"}>
@@ -1100,12 +1127,14 @@ function HistoryItem({ alert, lang }: { alert: NeoAlert; lang: Language }) {
 
       <p className="text-sm text-muted-foreground">{reason}</p>
 
-      <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-muted-foreground">
+      {alert.observedAtUtc ? <time className="mt-3 block text-xs text-muted-foreground" dateTime={alert.observedAtUtc}>
+        {new Date(alert.observedAtUtc).toISOString().slice(0, 16).replace("T", " ")} UTC
+      </time> : <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-muted-foreground">
         <p>{alert.closeApproachDate}</p>
         <p>{formatNumber(alert.missDistanceLunar, 2)} LD</p>
         <p>~{formatNumber(alert.diameterAverageMeters, 0)} m</p>
         <p>{formatNumber(alert.velocityKilometersPerSecond, 1)} km/s</p>
-      </div>
+      </div>}
     </div>
   );
 }

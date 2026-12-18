@@ -1,7 +1,7 @@
 import { recordDataSync } from "../lib/data-sync";
 import type { DashboardResponse } from "../types/dashboard";
 
-const API_URL = import.meta.env.VITE_API_URL || "https://localhost:7218";
+export const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:5272").replace(/\/$/, "");
 
 export interface EmailAlertSettings {
   email: string;
@@ -22,6 +22,7 @@ export interface EmailAlertSettings {
   maxDistanceLd?: number | null;
   minDiameterMeters?: number | null;
   minVelocityKmS?: number | null;
+  minimumKp?: number | null;
 }
 
 export interface NeoAlert {
@@ -38,6 +39,7 @@ export interface NeoAlert {
   reasonPl: string;
   severity: string;
   createdAtUtc: string;
+  observedAtUtc?: string | null;
 }
 
 export interface NotificationResult {

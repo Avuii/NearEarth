@@ -4,6 +4,7 @@ export type DashboardNeoItem = {
   nasaJplUrl: string;
   closeApproachDate: string;
   closeApproachDateFull: string;
+  closeApproachEpochMs?: number | null;
   absoluteMagnitudeH: number;
   diameterMinMeters: number;
   diameterMaxMeters: number;

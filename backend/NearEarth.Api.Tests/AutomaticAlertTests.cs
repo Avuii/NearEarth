@@ -4,6 +4,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using NearEarth.Api.Features;
 using NearEarth.Api.Models.Alerts;
 using NearEarth.Api.Models.Dashboard;
 using NearEarth.Api.Models.Nasa;
@@ -18,6 +19,66 @@ public class AutomaticAlertTests : IDisposable
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "NearEarth-alert-tests-" + Guid.NewGuid().ToString("N"));
     private string SubscriptionsPath => Path.Combine(_directory, "subscriptions.json");
     private string HistoryPath => Path.Combine(_directory, "history.json");
+
+    [Fact]
+    public async Task ScheduledKpAlertsRetryAndDeduplicateWithoutRequestingAsteroids()
+    {
+        var store = new AlertSubscriptionStore(SubscriptionsPath);
+        var settings = Settings("weather@example.org");
+        settings.EnableVeryClose = false;
+        settings.MinimumKp = 5;
+        var subscription = store.Save(null, settings)!;
+        var clock = new WeatherClock();
+        var observationEpoch = clock.Now.AddMinutes(-25);
+        var sent = 0;
+        var weatherReads = 0;
+        using var handler = new StubHandler(async request =>
+        {
+            if (request.RequestUri!.Host == "services.swpc.noaa.gov")
+            {
+                weatherReads++;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                    $$"""[{"time_tag":"{{observationEpoch:O}}","Kp":6.33},{"time_tag":"{{observationEpoch.AddHours(-8):O}}","Kp":8}]""") };
+            }
+            Assert.Equal("api.resend.com", request.RequestUri.Host);
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            var text = body.RootElement.GetProperty("text").GetString()!;
+            Assert.Contains("6.33", text);
+            Assert.DoesNotContain("Diameter", text);
+            return ++sent == 1
+                ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("{}") }
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"id\":\"confirmed\"}") };
+        });
+
+        AutomaticAlertProcessor Restart(AlertSubscriptionStore subscriptions) =>
+            Processor(subscriptions, handler, new NotificationHistoryService(HistoryPath),
+                new SpaceWeather(new WeatherClients(handler), clock, new ConfigurationBuilder().Build(), NullLogger<SpaceWeather>.Instance), clock);
+        await Restart(store).CheckDueAsync(TimeSpan.FromMinutes(15), default);
+        Assert.NotNull(store.Get(subscription.Id)!.LastError);
+        Assert.Empty(new NotificationHistoryService(HistoryPath).GetHistory());
+        clock.Now += TimeSpan.FromMinutes(16);
+        await Restart(store).CheckDueAsync(TimeSpan.FromMinutes(15), default);
+        var alert = Assert.Single(new NotificationHistoryService(HistoryPath).GetHistory());
+        Assert.Equal(AlertRuleType.PlanetaryKp, alert.RuleType);
+        Assert.Equal(observationEpoch, alert.ObservedAtUtc);
+
+        var restored = new AlertSubscriptionStore(SubscriptionsPath);
+        restored.Save(null, settings);
+        await Restart(restored).CheckDueAsync(TimeSpan.FromMinutes(15), default);
+        Assert.Equal(2, sent);
+        Assert.Equal(3, weatherReads);
+    }
+
+    private sealed class WeatherClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class WeatherClients(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
 
     [Fact]
     public void SavedSettingsAndDisabledStateSurviveRestart()
@@ -297,11 +358,12 @@ public class AutomaticAlertTests : IDisposable
     private static EmailNotificationSender Sender(StubHandler handler) => new(new HttpClient(handler),
         new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Email:ResendApiKey"] = "test-key" }).Build());
 
-    private static AutomaticAlertProcessor Processor(AlertSubscriptionStore store, StubHandler handler, NotificationHistoryService history) => new(
+    private static AutomaticAlertProcessor Processor(AlertSubscriptionStore store, StubHandler handler, NotificationHistoryService history,
+        SpaceWeather? weather = null, TimeProvider? clock = null) => new(
         store,
         new DashboardService(new NasaNeoWsService(new HttpClient(handler), new MemoryCache(new MemoryCacheOptions()),
             Microsoft.Extensions.Options.Options.Create(new NasaOptions { BaseUrl = "https://nasa.example", ApiKey = "test-key" }))),
-        new AlertEvaluationService(), new NotificationService(Sender(handler), history), NullLogger<AutomaticAlertProcessor>.Instance);
+        new AlertEvaluationService(), new NotificationService(Sender(handler), history), NullLogger<AutomaticAlertProcessor>.Instance, weather, clock);
 
     private static StubHandler Handler(List<string> recipients, Action? nasaCalled = null) => new(async request =>
     {

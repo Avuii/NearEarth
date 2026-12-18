@@ -1,0 +1,163 @@
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const test = require("node:test");
+const { chromium } = require("playwright-core");
+
+const origin = "http://127.0.0.1:5180";
+const epochUtc = "2026-11-28T21:05:16.896192Z";
+const clock = new Date("2026-11-29T19:00:00Z");
+const iss = {
+  noradId: 25544, name: "ISS (ZARYA)", designator: "1998-067A", epochUtc, meanMotion: 15.49647047,
+  eccentricity: 0.0007434, inclination: 51.6313, raan: 205.0615, argumentOfPerigee: 75.453, meanAnomaly: 284.7282,
+  bstar: 0.000093977, meanMotionDot: 0.00004847, meanMotionDdot: 0, periodMinutes: 92.9244,
+  perigeeKm: 412.7, apogeeKm: 422.8, regime: "LEO"
+};
+const snapshot = { sourceUrl: "https://celestrak.org/", retrievedAtUtc: clock.toISOString(), status: "available" };
+
+async function waitForVite() {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    try {
+      const response = await fetch(origin, { signal: AbortSignal.timeout(500) });
+      if (response.ok) return;
+    } catch { /* Vite is still starting. */ }
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
+  throw new Error("Could not start local Vite test server on port 5180");
+}
+
+test("responsive navigation, source errors, catalog search, watchlist, localization and pass rules", { timeout: 45000 }, async () => {
+  const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "5180", "--strictPort"], {
+    env: { ...process.env, VITE_API_URL: origin }, stdio: "ignore", windowsHide: true
+  });
+  let browser;
+  try {
+    await waitForVite();
+    browser = await chromium.launch({ executablePath: process.env.NEAREARTH_BROWSER_PATH || undefined,
+      args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+    const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+    const errors = [];
+    let submittedKp;
+    let plannedIds;
+    let jplLookups = 0;
+    page.on("pageerror", error => errors.push(error.message));
+    await page.clock.setFixedTime(clock);
+    await page.addInitScript(() => {
+      localStorage.setItem("nearearth-watchlist", '["2000433"]');
+      localStorage.setItem("nearearth-last-sync", "2026-11-29T19:00:00Z");
+    });
+    await page.route("**/api/**", route => {
+      const url = new URL(route.request().url());
+      if (url.pathname === "/api/satellites/25544") return route.fulfill({ json: { ...snapshot, data: iss } });
+      if (url.pathname === "/api/satellites/search") {
+        return route.fulfill({ json: { groupsSearched: ["active", "stations"], items: [
+          { noradId: 25544, name: "ISS (ZARYA)", group: "stations", regime: "LEO", status: "available" },
+        ] } });
+      }
+      if (url.pathname === "/api/satellites") {
+        if (url.searchParams.has("noradIds")) plannedIds = url.searchParams.get("noradIds");
+        const empty = url.searchParams.get("q") && url.searchParams.get("q") !== "25544";
+        return route.fulfill({ json: { ...snapshot, items: empty ? [] : [iss], total: empty ? 0 : 1,
+          page: 1, size: 25, distribution: { LEO: 1 }, inclination: { "40–60": 1 }, altitude: { "<500": 1 } } });
+      }
+      if (url.pathname === "/api/alerts/subscriptions" && route.request().method() === "POST") {
+        const settings = route.request().postDataJSON();
+        submittedKp = settings.minimumKp;
+        return route.fulfill({ json: { id: "test-email-subscription", settings, enabled: true, checkIntervalMinutes: 15 } });
+      }
+      if (url.pathname === "/api/space-weather/kp-archive") {
+        return route.fulfill({ json: { ...snapshot, sourceUrl: "https://kp.gfz.de/en/data", data: [
+          { time_tag: "2026-10-31T09:00:00Z", Kp: 5.33 },
+          { time_tag: "2026-11-01T00:00:00Z", Kp: 3 },
+        ] } });
+      }
+      if (url.pathname === "/api/neos/search") {
+        jplLookups++;
+        const eros = url.searchParams.get("q") === "Eros";
+        return route.fulfill({ json: { ...snapshot, sourceUrl: "https://ssd-api.jpl.nasa.gov/doc/sbdb.html", data: [{
+          name: eros ? "433 Eros" : "99942 Apophis", designation: eros ? "433" : "99942",
+          spkId: eros ? "20000433" : "20099942", potentiallyHazardous: !eros, orbitClass: eros ? "Amor" : "Aten",
+          epochJdTdb: 2461200.5, eccentricity: eros ? 0.223 : 0.191, inclinationDeg: eros ? 10.8 : 3.34,
+          semiMajorAxisAu: eros ? 1.46 : 0.922,
+        }] } });
+      }
+      return route.fulfill({ status: 503, json: { status: "unavailable" } });
+    });
+
+    await page.goto(origin + "/#/satellites/catalog");
+    await page.getByRole("heading", { name: "Satellite catalog" }).waitFor();
+    await page.getByRole("link", { name: "ISS (ZARYA)" }).waitFor();
+    assert.equal(await page.locator("header time").isVisible(), false);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await page.getByRole("textbox", { name: "Name or NORAD ID" }).fill("unmatched");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.getByText("No objects on this page.").waitFor();
+    assert.match(page.url(), /q=unmatched/);
+    await page.goBack();
+    await page.getByRole("link", { name: "ISS (ZARYA)" }).waitFor();
+
+    const search = page.getByRole("combobox", { name: "Search objects, pages and terms" });
+    await search.fill("25544");
+    await page.getByRole("option", { name: /^ISS/ }).first().waitFor();
+    await page.getByText("CelesTrak groups searched · 2").waitFor();
+    await search.press("ArrowDown");
+    await search.press("Enter");
+    await page.getByRole("heading", { name: /^ISS/, level: 1 }).waitFor();
+    await page.getByRole("button", { name: "Add to watchlist" }).click();
+    await page.reload();
+    await page.getByRole("button", { name: "Remove from watchlist" }).waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem("nearearth-watchlist")), '["2000433"]');
+
+    await page.getByRole("link", { name: "Plan a pass" }).click();
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await page.getByRole("button", { name: "Set in-app reminder" }).first().click();
+    await page.getByRole("button", { name: "Reminder set" }).waitFor();
+    await page.getByRole("textbox", { name: "NORAD IDs (comma-separated)" }).fill("25544,999999999");
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await page.getByText(/IDs missing from the selected group.*999999999/).waitFor();
+    await page.getByText(/ISS \(ZARYA\) · NORAD 25544/).first().waitFor();
+    assert.equal(plannedIds, "25544,999999999");
+    await page.goto(origin + "/#/alerts/rules");
+    await page.getByRole("heading", { name: "In-app rules" }).waitFor();
+    await page.getByRole("spinbutton", { name: "Minimum estimated Kp" }).fill("5");
+    await page.getByRole("button", { name: "Save rule" }).click();
+    await page.reload();
+    assert.equal(await page.getByRole("spinbutton", { name: "Minimum estimated Kp" }).inputValue(), "5");
+    await page.getByRole("button", { name: "Cancel", exact: true }).first().waitFor();
+    await page.getByLabel("Recipient email address").fill("viewer@example.org");
+    await page.getByLabel("Kp threshold for scheduled email").fill("6.33");
+    await page.getByRole("button", { name: "Save and enable automatic alerts" }).click();
+    await page.getByRole("button", { name: "Save rule changes" }).waitFor();
+    assert.equal(submittedKp, 6.33);
+
+    await page.goto(origin + "/#/space-weather/geomagnetic");
+    await page.getByRole("heading", { name: "Definitive Kp archive" }).waitFor();
+    await page.getByLabel("Days through latest archived date").selectOption("30");
+    await page.getByText(/1 \/ 2 three-hour intervals at Kp ≥ 5/).waitFor();
+    await page.getByRole("link", { name: /GFZ Helmholtz Centre/ }).waitFor();
+    await search.fill("Eros");
+    const jplLookup = page.getByRole("option", { name: /Look up in JPL SBDB/ });
+    await jplLookup.waitFor();
+    assert.equal(jplLookups, 0);
+    await jplLookup.click();
+    await page.getByRole("heading", { name: "433 Eros" }).waitFor();
+    assert.match(await page.getByRole("link", { name: "Open details in JPL" }).getAttribute("href"), /sstr=433$/);
+    await page.getByRole("button", { name: "Add to comparison" }).click();
+    await page.getByRole("searchbox", { name: "Name, designation or number" }).fill("Apophis");
+    await page.getByRole("button", { name: "Search JPL" }).click();
+    await page.getByRole("heading", { name: "99942 Apophis" }).waitFor();
+    await page.getByRole("button", { name: "Add to comparison" }).click();
+    await page.getByRole("heading", { name: "433 Eros", level: 3 }).waitFor();
+    await page.getByRole("heading", { name: "99942 Apophis", level: 3 }).waitFor();
+    assert.equal(jplLookups, 2);
+    await page.goto(origin + "/#/space-weather/aurora");
+    await page.getByText("The data source is currently unavailable.").waitFor();
+    await page.getByRole("button", { name: "Switch to Polish" }).click();
+    await page.getByText("Źródło danych jest obecnie niedostępne.").waitFor();
+    await page.reload();
+    await page.getByRole("navigation", { name: "Nawigacja główna" }).waitFor();
+    assert.deepEqual(errors, []);
+  } finally {
+    if (browser) await browser.close();
+    server.kill();
+  }
+});

@@ -1,3 +1,4 @@
 <Solution>
   <Project Path="NearEarth.Api.csproj" />
+  <Project Path="../NearEarth.Api.Tests/NearEarth.Api.Tests.csproj" />
 </Solution>

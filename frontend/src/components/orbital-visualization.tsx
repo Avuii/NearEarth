@@ -16,6 +16,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { neoObjects } from "../data/neo-data";
 import { Button } from "./ui/button";
 import type { DashboardNeoItem } from "../types/dashboard";
+import type { Language } from "../lib/i18n";
 import sunTexture from "../assets/2k_sun.jpg";
 import sunFlareTexture from "../assets/glow.png";
 import mercuryTexture from "../assets/2k_mercury.jpg";
@@ -136,6 +137,8 @@ type AsteroidSource = DashboardNeoItem | any;
 
 interface OrbitalVisualizationProps {
   apiAsteroids?: AsteroidSource[];
+  focusId?: string | null;
+  lang?: Language;
 }
 
 const SIZE_MODE: SizeMode = "visible";
@@ -684,9 +687,21 @@ function normalizeApiOrLocalAsteroid(item: AsteroidSource, index: number): Norma
 
 export function OrbitalVisualization({
   apiAsteroids,
+  focusId,
+  lang = "en",
 }: OrbitalVisualizationProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
+  const readyForFocus = Boolean(focusId && apiAsteroids?.some(item => String(item.id) === focusId));
+  const sceneNote = lang === "pl"
+    ? "Poglądowy widok Układu Słonecznego. Obiekty NeoWs bez elementów orbity korzystają z trajektorii ilustracyjnych."
+    : "Illustrative solar-system view. NeoWs feed objects without orbital elements use illustrative trajectories.";
+
+  useEffect(() => {
+    if (!focusId || !readyForFocus) return;
+    setFocusRequest({ id: focusId, follow: true, nonce: Date.now() });
+    setIsFullscreen(true);
+  }, [focusId, readyForFocus]);
 
   useEffect(() => {
     function handleExternalFocusRequest(event: Event) {
@@ -734,6 +749,7 @@ export function OrbitalVisualization({
         apiAsteroids={apiAsteroids}
         onOpenFullscreen={() => setIsFullscreen(true)}
       />
+      {apiAsteroids && <p className="mt-2 text-xs text-muted-foreground">{sceneNote}</p>}
 
       {isFullscreen &&
         createPortal(
@@ -745,6 +761,7 @@ export function OrbitalVisualization({
                 focusRequest={focusRequest}
                 onCloseFullscreen={() => setIsFullscreen(false)}
               />
+              {apiAsteroids && <p className="pointer-events-none absolute inset-x-3 bottom-2 text-center text-xs text-slate-300">{sceneNote}</p>}
             </div>
           </div>,
           document.body
@@ -796,7 +813,7 @@ function SolarSystemScene({
   const [followTargetId, setFollowTargetId] = useState<string | null>(null);
 
   const normalizedAsteroids = useMemo(() => {
-    const source = apiAsteroids?.length ? apiAsteroids : neoObjects;
+    const source = apiAsteroids ?? neoObjects;
 
     return source
       .slice(0, 28)
@@ -1869,7 +1886,7 @@ function SolarSystemScene({
       {!fullscreen && (
         <div className="pointer-events-none absolute bottom-5 right-5 z-10 rounded-2xl border border-white/10 bg-background/65 px-4 py-3 text-xs text-muted-foreground shadow-xl backdrop-blur-xl">
           <p>Asteroid belt: 2.2–3.3 AU</p>
-          <p>NEO asteroids: {apiAsteroids?.length ? "live NASA data" : "local fallback"}</p>
+          <p>NEO asteroids: {apiAsteroids ? "NASA NeoWs feed" : "demonstration data"}</p>
         </div>
       )}
     </div>
