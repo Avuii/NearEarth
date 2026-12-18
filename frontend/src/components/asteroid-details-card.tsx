@@ -15,6 +15,7 @@ import {
 import { getAsteroidById } from "../services/nearEarthApi";
 import { Language, translations } from "../lib/i18n";
 import { Badge } from "./ui/badge";
+import { ApproachStatusBadge, useApproachClock } from "./approach-status";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 
@@ -73,6 +74,7 @@ export function AsteroidDetailsCard({
   onOpenPreview,
 }: AsteroidDetailsCardProps) {
   const t = translations[lang];
+  const now = useApproachClock();
 
   const [asteroid, setAsteroid] = useState<NasaAsteroidDetails | null>(null);
   const [isLoading, setIsLoading] = useState(Boolean(objectId));
@@ -103,8 +105,8 @@ export function AsteroidDetailsCard({
   }, [objectId]);
 
   const approach = useMemo(() => {
-    return selectApproach(asteroid?.close_approach_data ?? []);
-  }, [asteroid]);
+    return selectApproach(asteroid?.close_approach_data ?? [], now);
+  }, [asteroid, now]);
 
   const diameterMin =
     asteroid?.estimated_diameter?.meters?.estimated_diameter_min ?? 0;
@@ -197,6 +199,7 @@ export function AsteroidDetailsCard({
               </h2>
 
               {isPHA && <Badge variant="danger">PHA</Badge>}
+              <ApproachStatusBadge epoch={approach?.epoch_date_close_approach} date={approach?.close_approach_date} now={now} lang={lang} />
             </div>
 
             <p className="mt-2 text-sm text-muted-foreground">
@@ -351,12 +354,10 @@ function InfoBox({ icon: Icon, label, value }: InfoBoxProps) {
   );
 }
 
-function selectApproach(items: NasaCloseApproach[]) {
+function selectApproach(items: NasaCloseApproach[], now: number) {
   if (items.length === 0) {
     return undefined;
   }
-
-  const now = Date.now();
 
   const upcoming = items
     .filter((item) => (item.epoch_date_close_approach ?? 0) >= now)

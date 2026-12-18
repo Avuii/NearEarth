@@ -19,6 +19,7 @@ const DashboardPage = lazy(() => import("./components/dashboard-page").then(m =>
 const FlybysPage = lazy(() => import("./components/flybys-page").then(m => ({ default: m.FlybysPage })));
 const InsightsPage = lazy(() => import("./components/insights-page").then(m => ({ default: m.InsightsPage })));
 const AsteroidSearch = lazy(() => import("./features/asteroid-search").then(m => ({ default: m.AsteroidSearch })));
+const CloseApproaches = lazy(() => import("./features/close-approaches").then(m => ({ default: m.CloseApproaches })));
 const WatchlistPage = lazy(() => import("./components/watchlist-page").then(m => ({ default: m.WatchlistPage })));
 const AlertsPage = lazy(() => import("./components/alerts-page").then(m => ({ default: m.AlertsPage })));
 const AsteroidDetailsCard = lazy(() => import("./components/asteroid-details-card").then(m => ({ default: m.AsteroidDetailsCard })));
@@ -95,6 +96,10 @@ export default function App() {
         if (!section) content = <MissionOverview lang={lang} watched={watchlistIds.length + satellites.length} />;
         break;
       case "asteroids":
+        if (section === "close-approaches") {
+          content = <CloseApproaches lang={lang} />;
+          break;
+        }
         if (section === "catalog") {
           content = <AsteroidSearch lang={lang} />;
           break;

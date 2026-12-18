@@ -4,6 +4,7 @@ import { getDashboardData } from "../services/nearEarthApi";
 import type { DashboardNeoItem, DashboardResponse } from "../types/dashboard";
 import { Language, translations } from "../lib/i18n";
 import { Badge } from "./ui/badge";
+import { ApproachStatusBadge, useApproachClock } from "./approach-status";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 
@@ -21,6 +22,7 @@ export function WatchlistPage({
   onOpenAsteroid,
 }: WatchlistPageProps) {
   const t = translations[lang];
+  const now = useApproachClock();
 
   const [dashboardData, setDashboardData] = useState<DashboardResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -46,6 +48,7 @@ export function WatchlistPage({
 
   const objects = dashboardData?.objects ?? [];
   const watchedObjects = objects.filter((item) => watchlistIds.includes(item.id));
+  const missingIds = watchlistIds.filter(id => !watchedObjects.some(item => item.id === id));
 
   const closestDistance =
     watchedObjects.length > 0
@@ -118,7 +121,7 @@ export function WatchlistPage({
           </div>
 
           <div className="mt-3 text-3xl font-semibold text-foreground">
-            {watchedObjects.length}
+            {watchlistIds.length}
           </div>
         </Card>
 
@@ -145,7 +148,7 @@ export function WatchlistPage({
         </Card>
       </section>
 
-      {watchedObjects.length === 0 ? (
+      {watchlistIds.length === 0 ? (
         <Card className="p-8 text-center">
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-cyan-400/10 text-cyan-300">
             <Star className="h-6 w-6" />
@@ -156,13 +159,9 @@ export function WatchlistPage({
           </h3>
 
           <p className="mx-auto mt-2 max-w-md text-muted-foreground">
-            {watchlistIds.length > 0
-              ? lang === "pl"
-                ? "Masz zapisane ID, ale nie występują one w aktualnym 7-dniowym zakresie NASA NeoWs."
-                : "You have saved IDs, but they are not present in the current 7-day NASA NeoWs range."
-              : lang === "pl"
-                ? "Przejdź do zakładki Przeloty i kliknij Watch przy wybranej asteroidzie."
-                : "Go to Flybys and click Watch next to an asteroid."}
+            {lang === "pl"
+              ? "Przejdź do zakładki Przeloty i kliknij Watch przy wybranej asteroidzie."
+              : "Go to Flybys and click Watch next to an asteroid."}
           </p>
         </Card>
       ) : (
@@ -172,9 +171,27 @@ export function WatchlistPage({
               key={item.id}
               item={item}
               lang={lang}
+              now={now}
               onOpenAsteroid={onOpenAsteroid}
               onToggleWatchlist={onToggleWatchlist}
             />
+          ))}
+          {missingIds.map(id => (
+            <Card key={id} className="p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold">NASA ID {id}</h3>
+                  <p className="text-sm text-muted-foreground">
+                    {lang === "pl" ? "Poza aktualnym zakresem danych" : "Outside the current data window"}
+                  </p>
+                  <ApproachStatusBadge now={now} lang={lang} />
+                </div>
+                <div className="flex gap-2">
+                  <Button variant="outline" size="sm" onClick={() => onOpenAsteroid(id)}>{lang === "pl" ? "Szczegóły" : "Details"}</Button>
+                  <Button variant="outline" size="sm" onClick={() => onToggleWatchlist(id)}>{lang === "pl" ? "Usuń" : "Remove"}</Button>
+                </div>
+              </div>
+            </Card>
           ))}
         </section>
       )}
@@ -185,11 +202,13 @@ export function WatchlistPage({
 function WatchlistCard({
   item,
   lang,
+  now,
   onOpenAsteroid,
   onToggleWatchlist,
 }: {
   item: DashboardNeoItem;
   lang: Language;
+  now: number;
   onOpenAsteroid: (id: string) => void;
   onToggleWatchlist: (id: string) => void;
 }) {
@@ -206,6 +225,7 @@ function WatchlistCard({
             </h3>
 
             {item.isPotentiallyHazardous && <Badge variant="danger">PHA</Badge>}
+            <ApproachStatusBadge epoch={item.closeApproachEpochMs} date={item.closeApproachDate} now={now} lang={lang} />
 
             <Badge
               variant={item.missDistanceLunar <= 5 ? "warning" : "outline"}

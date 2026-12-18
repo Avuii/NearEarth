@@ -10,6 +10,11 @@ public sealed record AsteroidMatch(string Name, string Designation, string? SpkI
     string? OrbitClass, double? EpochJdTdb, double? Eccentricity = null,
     double? InclinationDeg = null, double? SemiMajorAxisAu = null);
 
+public sealed record CloseApproach(string Designation, string Name, string OrbitId, double JulianDateTdb,
+    string CalendarDateTdb, double DistanceAu, double MinimumDistanceAu, double MaximumDistanceAu,
+    double RelativeVelocityKmS, double? DiameterKm);
+public sealed record CloseApproachWindow(string StartDate, string EndDate, int Total, CloseApproach[] Items);
+
 public sealed class JplAsteroidSearch(IHttpClientFactory clients, TimeProvider clock, ILogger<JplAsteroidSearch> logger)
     : IDisposable
 {
@@ -22,24 +27,40 @@ public sealed class JplAsteroidSearch(IHttpClientFactory clients, TimeProvider c
         query.Any(char.IsLetterOrDigit) && query.All(value => char.IsLetterOrDigit(value) ||
             value is ' ' or '-' or '\'' or '.' or '(' or ')' or '/');
 
-    public async Task<SourceSnapshot<AsteroidMatch[]>?> FindAsync(string query, CancellationToken cancellationToken)
+    public Task<SourceSnapshot<AsteroidMatch[]>?> FindAsync(string query, CancellationToken cancellationToken)
     {
-        if (cache.TryGetValue(query, out SourceSnapshot<AsteroidMatch[]>? cached)) return cached;
+        var spk = query.StartsWith("spk ", StringComparison.OrdinalIgnoreCase) && query.Length > 4 &&
+            query.AsSpan(4).IndexOfAnyExceptInRange('0', '9') < 0;
+        var parameter = spk ? "spk=" + query[4..] : "sstr=" + Uri.EscapeDataString(query);
+        return FetchAsync(query, "https://ssd-api.jpl.nasa.gov/sbdb.api?neo=1&" + parameter,
+            Documentation, Parse, true, cancellationToken);
+    }
+
+    public Task<SourceSnapshot<CloseApproachWindow>?> GetCloseApproachesAsync(CancellationToken cancellationToken)
+    {
+        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        var start = today.AddDays(-30).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var end = today.AddDays(30).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var url = $"https://ssd-api.jpl.nasa.gov/cad.api?date-min={start}&date-max={end}&body=Earth&dist-max=0.05&neo=true&diameter=true&fullname=true&sort=date&limit=1000";
+        return FetchAsync("cad:" + start, url, "https://ssd-api.jpl.nasa.gov/doc/cad.html",
+            data => ParseCloseApproaches(data, start, end), false, cancellationToken);
+    }
+
+    private async Task<SourceSnapshot<T>?> FetchAsync<T>(string key, string url, string documentation,
+        Func<JsonElement, T> parse, bool allowSearchAlternatives, CancellationToken cancellationToken) where T : class
+    {
+        if (cache.TryGetValue(key, out SourceSnapshot<T>? cached)) return cached;
         // SSD fair use allows a single in-flight request. Reject excess work instead of queueing keystrokes.
         if (!await requests.WaitAsync(0, cancellationToken)) return null;
         try
         {
-            if (cache.TryGetValue(query, out cached)) return cached;
+            if (cache.TryGetValue(key, out cached)) return cached;
             if (clock.GetUtcNow() < nextRequest) return null;
 
             using var client = clients.CreateClient("JplSbdb");
-            // Numbered asteroids accept short IAU numbers as designations. An explicit SPK prefix disambiguates an ID.
-            var spk = query.StartsWith("spk ", StringComparison.OrdinalIgnoreCase) && query.Length > 4 &&
-                query.AsSpan(4).IndexOfAnyExceptInRange('0', '9') < 0;
-            var parameter = spk ? "spk=" + query[4..] : "sstr=" + Uri.EscapeDataString(query);
-            using var response = await client.GetAsync("https://ssd-api.jpl.nasa.gov/sbdb.api?neo=1&" + parameter, cancellationToken);
-            if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.MultipleChoices &&
-                response.StatusCode != HttpStatusCode.NotFound)
+            using var response = await client.GetAsync(url, cancellationToken);
+            if (!response.IsSuccessStatusCode && !(allowSearchAlternatives &&
+                response.StatusCode is HttpStatusCode.MultipleChoices or HttpStatusCode.NotFound))
             {
                 nextRequest = clock.GetUtcNow() + TimeSpan.FromMinutes(1);
                 if (response.Headers.RetryAfter?.Date is { } date && date > nextRequest) nextRequest = date;
@@ -49,8 +70,8 @@ public sealed class JplAsteroidSearch(IHttpClientFactory clients, TimeProvider c
             }
 
             var product = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken);
-            var result = new SourceSnapshot<AsteroidMatch[]>(Documentation, clock.GetUtcNow(), "available", Parse(product));
-            cache.Set(query, result, new MemoryCacheEntryOptions().SetSize(1).SetAbsoluteExpiration(TimeSpan.FromHours(1)));
+            var result = new SourceSnapshot<T>(documentation, clock.GetUtcNow(), "available", parse(product));
+            cache.Set(key, result, new MemoryCacheEntryOptions().SetSize(1).SetAbsoluteExpiration(TimeSpan.FromHours(1)));
             return result;
         }
         catch (Exception error) when ((error is HttpRequestException or IOException or JsonException or FormatException or OperationCanceledException)
@@ -64,6 +85,51 @@ public sealed class JplAsteroidSearch(IHttpClientFactory clients, TimeProvider c
         {
             requests.Release();
         }
+    }
+
+    private static CloseApproachWindow ParseCloseApproaches(JsonElement data, string start, string end)
+    {
+        if (ReadString(ReadProperty(data, "signature"), "version") != "1.5" ||
+            ReadProperty(data, "count").ValueKind != JsonValueKind.Number ||
+            !ReadProperty(data, "count").TryGetInt32(out var count) || count is < 0 or > 1000)
+            throw new FormatException("Unexpected CAD response.");
+        if (count == 0) return new(start, end, 0, []);
+        var fields = ReadProperty(data, "fields");
+        var rows = ReadProperty(data, "data");
+        if (fields.ValueKind != JsonValueKind.Array || rows.ValueKind != JsonValueKind.Array ||
+            rows.GetArrayLength() != count) throw new FormatException("Invalid CAD rows.");
+        var names = fields.EnumerateArray().Select(field => field.ValueKind == JsonValueKind.String ? field.GetString() : null).ToArray();
+        int Index(string name)
+        {
+            var index = Array.IndexOf(names, name);
+            return index >= 0 ? index : throw new FormatException("Missing CAD field.");
+        }
+        string? Value(JsonElement row, string name)
+        {
+            var field = row[Index(name)];
+            return field.ValueKind == JsonValueKind.String ? field.GetString() : null;
+        }
+        double? Numeric(JsonElement row, string name) =>
+            double.TryParse(Value(row, name), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) &&
+            double.IsFinite(value) && value >= 0 ? value : null;
+        double Required(JsonElement row, string name) => Numeric(row, name) ?? throw new FormatException("Invalid CAD number.");
+        var items = new List<CloseApproach>(count);
+        foreach (var row in rows.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Array || row.GetArrayLength() != names.Length)
+                throw new FormatException("Invalid CAD record.");
+            var designation = Value(row, "des")?.Trim();
+            var date = Value(row, "cd");
+            var orbit = Value(row, "orbit_id");
+            if (string.IsNullOrWhiteSpace(designation) || string.IsNullOrWhiteSpace(date) || string.IsNullOrWhiteSpace(orbit))
+                throw new FormatException("Incomplete CAD record.");
+            items.Add(new(designation, Value(row, "fullname")?.Trim() ?? designation, orbit, Required(row, "jd"),
+                date, Required(row, "dist"), Required(row, "dist_min"), Required(row, "dist_max"),
+                Required(row, "v_rel"), Numeric(row, "diameter")));
+        }
+        var total = ReadProperty(data, "total");
+        return new(start, end, total.ValueKind == JsonValueKind.Number && total.TryGetInt32(out var value) && value >= count
+            ? value : count, items.ToArray());
     }
 
     private static AsteroidMatch[] Parse(JsonElement data)

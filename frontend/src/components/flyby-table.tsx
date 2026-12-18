@@ -4,6 +4,7 @@ import type { NeoObject } from "../data/neo-data";
 import { Language, translations } from "../lib/i18n";
 import type { DashboardNeoItem } from "../types/dashboard";
 import { Badge } from "./ui/badge";
+import { ApproachStatusBadge, useApproachClock } from "./approach-status";
 import { Button } from "./ui/button";
 import {
   Table,
@@ -33,6 +34,8 @@ type TableRowItem = {
   name: string;
   date: string;
   datePL: string;
+  approachDate?: string;
+  epoch?: number | null;
   distanceLD: number;
   velocityKms: number;
   diameterM: number;
@@ -53,8 +56,9 @@ export function FlybyTable({
   onToggleWatch,
 }: FlybyTableProps) {
   const t = translations[lang];
+  const now = useApproachClock();
 
-  const source = objects && objects.length > 0
+  const source = objects !== undefined
     ? objects.map(mapDashboardObject)
     : (items ?? neoObjects).map(mapMockObject);
 
@@ -106,7 +110,10 @@ export function FlybyTable({
                 </TableCell>
 
                 <TableCell className="text-muted-foreground">
-                  {lang === "pl" ? item.datePL : item.date}
+                  <div className="flex flex-col items-start gap-1">
+                    {lang === "pl" ? item.datePL : item.date}
+                    {objects !== undefined && <ApproachStatusBadge epoch={item.epoch} date={item.approachDate} now={now} lang={lang} />}
+                  </div>
                 </TableCell>
 
                 <TableCell>
@@ -182,6 +189,8 @@ function mapDashboardObject(item: DashboardNeoItem): TableRowItem {
     name: item.name,
     date,
     datePL,
+    approachDate: item.closeApproachDate,
+    epoch: item.closeApproachEpochMs,
     distanceLD: item.missDistanceLunar,
     velocityKms: item.velocityKilometersPerSecond,
     diameterM: item.diameterAverageMeters,

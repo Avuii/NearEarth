@@ -83,3 +83,10 @@ The local full-app default is HTTP port 5272. If a local `.env` selects HTTPS po
 - Added `GET /api/satellites/search` and integrated cached CelesTrak groups into global search. Results list the searched groups and retain the matching object's group for navigation. On an empty cache the search requests the active group.
 - The isolated Docker stack started through `Start-NearEarth.cmd`. The live JPL search returned Eros and reused the exact retrieval timestamp on repeat. After loading CelesTrak's stations group, search returned ISS with NORAD ID 25544 from that group.
 - Both builds passed, along with 39 backend tests, 10 frontend tests and the Edge regression scenario. Vite still reports a size warning for the lazy Three.js chunk.
+
+## Close encounter continuation
+
+- Added UTC-based encounter status to the NASA flyby table, watchlist, and asteroid detail view. Saved asteroid IDs outside the current feed stay accessible with a detail link and an unknown status.
+- Added the JPL CAD view and API endpoint, including nominal distances, three-sigma distance bounds, TDB dates, relative velocities, known diameters, filtering, sorting and export. CAD and SBDB share the request gate and bounded cache.
+- Passed 40 backend tests, 12 frontend tests, the production build and the Edge regression scenario. The public CAD response was verified against its live schema.
+- The isolated Docker stack launched through the Windows startup script returned 209 live CAD entries and reused the original retrieval timestamp on a repeated request. Trello cards for encounter status and CAD were marked complete.

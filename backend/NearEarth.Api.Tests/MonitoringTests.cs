@@ -139,6 +139,33 @@ public class MonitoringTests
     }
 
     [Fact]
+    public async Task JplCadMapsByFieldNameAndPreservesMissingDiameter()
+    {
+        using var handler = new StubHandler(request =>
+        {
+            Assert.Equal("/cad.api", request.RequestUri!.AbsolutePath);
+            Assert.Contains("dist-max=0.05", request.RequestUri.Query);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                    {"signature":{"version":"1.5"},"count":1,"total":2,
+                    "fields":["cd","des","orbit_id","jd","dist","dist_min","dist_max","v_rel","diameter","fullname"],
+                    "data":[["2026-Nov-29 12:00","2026 AB","5","2461374.0","0.01","0.009","0.011","15.5",null," (2026 AB)"]]}
+                    """)
+            };
+        });
+        using var lookup = new JplAsteroidSearch(new ClientFactory(handler), new ManualClock(), NullLogger<JplAsteroidSearch>.Instance);
+        var first = await lookup.GetCloseApproachesAsync(default);
+        var row = Assert.Single(first!.Data!.Items);
+        Assert.Equal(2, first.Data.Total);
+        Assert.Equal("2026 AB", row.Designation);
+        Assert.Equal(0.009, row.MinimumDistanceAu);
+        Assert.Null(row.DiameterKm);
+        Assert.Same(first, await lookup.GetCloseApproachesAsync(default));
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
     public async Task JplLookupBacksOffOnUnexpectedSchemaAndPreservesAmbiguousDesignations()
     {
         var clock = new ManualClock();

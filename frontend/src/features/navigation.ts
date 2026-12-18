@@ -5,7 +5,7 @@ const overview: Tab = ["", "Overview", "Przegląd"];
 export const moduleLinks: Module[] = [
   { id: "", en: "Overview", pl: "Przegląd", tabs: [] },
   { id: "asteroids", en: "Asteroids", pl: "Asteroidy", tabs: [
-    overview, ["flybys", "Flybys", "Przeloty"], ["catalog", "JPL catalog", "Katalog JPL"],
+    overview, ["flybys", "Flybys", "Przeloty"], ["close-approaches", "JPL close approaches", "Przeloty JPL"], ["catalog", "JPL catalog", "Katalog JPL"],
     ["statistics", "Statistics", "Statystyki"],
   ] },
   { id: "satellites", en: "Satellites", pl: "Satelity", tabs: [

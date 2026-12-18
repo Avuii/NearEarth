@@ -47,6 +47,13 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     });
     await page.route("**/api/**", route => {
       const url = new URL(route.request().url());
+      if (url.pathname === "/api/dashboard") return route.fulfill({ json: {
+        startDate: "2026-11-29", endDate: "2026-12-05", lastSyncedAtUtc: clock.toISOString(),
+        objects: [{ id: "2000433", name: "433 Eros", closeApproachDate: "2026-11-29",
+          closeApproachEpochMs: clock.getTime() - 60000, missDistanceLunar: 12,
+          velocityKilometersPerSecond: 15, diameterAverageMeters: 1000, orbitingBody: "Earth",
+          isPotentiallyHazardous: false }],
+      } });
       if (url.pathname === "/api/satellites/25544") return route.fulfill({ json: { ...snapshot, data: iss } });
       if (url.pathname === "/api/satellites/search") {
         return route.fulfill({ json: { groupsSearched: ["active", "stations"], items: [
@@ -80,6 +87,14 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
           semiMajorAxisAu: eros ? 1.46 : 0.922,
         }] } });
       }
+      if (url.pathname === "/api/neos/close-approaches") return route.fulfill({ json: {
+        ...snapshot, sourceUrl: "https://ssd-api.jpl.nasa.gov/doc/cad.html",
+        data: { startDate: "2026-10-30", endDate: "2026-12-29", total: 1, items: [{
+          designation: "2026 AB", name: "(2026 AB)", orbitId: "5", julianDateTdb: 2461374,
+          calendarDateTdb: "2026-Nov-29 12:00", distanceAu: 0.01, minimumDistanceAu: 0.009,
+          maximumDistanceAu: 0.011, relativeVelocityKmS: 15.5, diameterKm: null,
+        }] },
+      } });
       return route.fulfill({ status: 503, json: { status: "unavailable" } });
     });
 
@@ -106,7 +121,11 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     await page.reload();
     await page.getByRole("button", { name: "Remove from watchlist" }).waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem("nearearth-watchlist")), '["2000433"]');
+    await page.goto(origin + "/#/watchlist/asteroids");
+    await page.getByText("Past flyby", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("heading", { name: "433 Eros" }).isVisible(), true);
 
+    await page.goto(origin + "/#/satellites/object/25544?group=stations");
     await page.getByRole("link", { name: "Plan a pass" }).click();
     await page.getByRole("button", { name: "Calculate" }).click();
     await page.getByRole("button", { name: "Set in-app reminder" }).first().click();
@@ -149,6 +168,11 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     await page.getByRole("heading", { name: "433 Eros", level: 3 }).waitFor();
     await page.getByRole("heading", { name: "99942 Apophis", level: 3 }).waitFor();
     assert.equal(jplLookups, 2);
+    await page.goto(origin + "/#/asteroids/close-approaches");
+    await page.getByRole("heading", { name: "JPL close approaches" }).waitFor();
+    await page.getByRole("link", { name: "(2026 AB)" }).waitFor();
+    await page.getByLabel("Object", { exact: true }).fill("missing");
+    await page.getByText("No matching encounters.").waitFor();
     await page.goto(origin + "/#/space-weather/aurora");
     await page.getByText("The data source is currently unavailable.").waitFor();
     await page.getByRole("button", { name: "Switch to Polish" }).click();
