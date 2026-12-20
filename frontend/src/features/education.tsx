@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { BookOpen, Orbit, Satellite, Sun, Telescope } from "lucide-react";
 import type { Language } from "../lib/i18n";
 import { EducationCard } from "../components/education-card";
 import { Button } from "../components/ui/button";
@@ -8,30 +9,44 @@ import { Series } from "./series";
 import { inputClass, linkClass, PageTitle, panelClass, tr } from "./shared";
 
 import { topics } from './education-topics';
+import { EducationTopicCard } from "../components/education-topic-card";
+import { SimulationLab } from "./simulation-lab";
+import { LabSlider } from "./simulation-controls";
+
+const categoryDetails = {
+  asteroids: { icon: Telescope, en: "Asteroids", pl: "Asteroidy", summaryEn: "Near-Earth objects and close approaches.", summaryPl: "Obiekty bliskie Ziemi i ich przeloty." },
+  satellites: { icon: Satellite, en: "Satellites", pl: "Satelity", summaryEn: "Artificial satellites and objects tracked in Earth orbit.", summaryPl: "Sztuczne satelity i obiekty śledzone na orbicie Ziemi." },
+  orbits: { icon: Orbit, en: "Orbital mechanics", pl: "Mechanika orbitalna", summaryEn: "The parameters and models used to describe orbital motion.", summaryPl: "Parametry i modele opisujące ruch orbitalny." },
+  "space-weather": { icon: Sun, en: "Space weather", pl: "Pogoda kosmiczna", summaryEn: "Solar activity and its effects on Earth and spacecraft.", summaryPl: "Aktywność Słońca i jej wpływ na Ziemię oraz satelity." },
+  glossary: { icon: BookOpen, en: "Scientific glossary", pl: "Słownik naukowy", summaryEn: "Find the scientific terms used throughout NearEarth.", summaryPl: "Znajdź pojęcia naukowe używane w NearEarth." },
+} as const;
 
 export function Education({ lang, section }: { lang: Language; section: string }) {
   const [params, setParams] = useSearchParams();
-  if (section === "lab") return <Simulation lang={lang} />;
+  if (section === "lab") return <div className="space-y-8"><SimulationLab lang={lang} /><FlybyExercise lang={lang} /></div>;
+  if (!section) return <EducationCard lang={lang} />;
   const glossary = section === "glossary";
   const query = params.get("q") ?? "";
   const displayed = topics.filter(([category, ...copy]) => glossary
-    ? copy.some(value => value.toLocaleLowerCase().includes(query.toLocaleLowerCase().trim()))
+    ? copy.slice(0, 4).some(value => value.toLocaleLowerCase().includes(query.toLocaleLowerCase().trim()))
     : category === (section || "asteroids"));
+  const details = categoryDetails[section as keyof typeof categoryDetails] ?? categoryDetails.asteroids;
+  const CategoryIcon = details.icon;
   return <div className="space-y-5">
-    <PageTitle title={glossary ? tr(lang, "Scientific glossary", "Słownik naukowy") : tr(lang, "Education", "Edukacja")} />
+    <div className="flex items-start gap-4 rounded-2xl border border-cyan-300/15 bg-gradient-to-r from-[#0a1a1e] to-[#05070b] p-5">
+      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-cyan-400/10 text-cyan-300">
+        <CategoryIcon className="h-5 w-5" />
+      </div>
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight">{details[lang]}</h1>
+        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{lang === "pl" ? details.summaryPl : details.summaryEn}</p>
+      </div>
+    </div>
     {glossary && <input className={inputClass} aria-label={tr(lang, "Search glossary", "Przeszukaj słownik")}
       placeholder={tr(lang, "Search terms", "Szukaj pojęć")} value={query}
       onChange={event => setParams(event.target.value ? { q: event.target.value } : {}, { replace: true })} />}
-    <div className="grid gap-3 sm:grid-cols-2">{displayed.map(([category, en, pl, textEn, textPl]) => <Card key={en} className={panelClass}>
-      <h2 className="font-semibold">{tr(lang, en, pl)}</h2>
-      <p className="text-sm text-muted-foreground">{tr(lang, textEn, textPl)}</p>
-      <a className={linkClass + " text-xs"} href={category === "space-weather" ? "https://www.swpc.noaa.gov/phenomena"
-        : category === "asteroids" ? "https://cneos.jpl.nasa.gov/" : "https://celestrak.org/columns/"} target="_blank" rel="noreferrer">
-        {tr(lang, "Reference", "Źródło")}
-      </a>
-    </Card>)}</div>
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{displayed.map(([category, en, pl, textEn, textPl, id]) => <EducationTopicCard key={id} lang={lang} id={id} label={glossary ? categoryDetails[category][lang] : undefined} title={tr(lang, en, pl)} description={tr(lang, textEn, textPl)} sourceLabel={tr(lang, "Reference", "Źródło")} source={category === "space-weather" ? "https://www.swpc.noaa.gov/phenomena" : category === "asteroids" ? "https://cneos.jpl.nasa.gov/" : "https://celestrak.org/columns/"} />)}</div>
     {!displayed.length && <p role="status">{tr(lang, "No terms match.", "Brak pasujących pojęć.")}</p>}
-    {!section && <EducationCard lang={lang} />}
     {section === "orbits" && <Link className={linkClass} to="/education/lab">{tr(lang, "Open the simulation lab", "Otwórz laboratorium")}</Link>}
   </div>;
 }
@@ -80,97 +95,6 @@ export function Atmosphere({ lang }: { lang: Language }) {
   </div>;
 }
 
-function Simulation({ lang }: { lang: Language }) {
-  const [perigee, setPerigee] = useState(400);
-  const [ecc, setEcc] = useState(0.3);
-  const [inclination, setInclination] = useState(25);
-  const [phase, setPhase] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [showCircle, setShowCircle] = useState(true);
-  const [rotation, setRotation] = useState(true);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const radius = 6378.137;
-  const mu = 398600.4418;
-  const a = (radius + perigee) / (1 - ecc);
-  const period = 2 * Math.PI * Math.sqrt(a ** 3 / mu);
-  const apogee = a * (1 + ecc) - radius;
-  const mean = phase / 100 * 2 * Math.PI;
-  let anomaly = mean;
-  for (let i = 0; i < 7; i++) anomaly -= (anomaly - ecc * Math.sin(anomaly) - mean) / (1 - ecc * Math.cos(anomaly));
-  const distance = a * (1 - ecc * Math.cos(anomaly));
-  const velocity = Math.sqrt(mu * (2 / distance - 1 / a));
-  useEffect(() => {
-    if (!playing) return;
-    const interval = window.setInterval(() => setPhase(value => (value + 0.35) % 100), 50);
-    return () => window.clearInterval(interval);
-  }, [playing]);
-  useEffect(() => {
-    const context = canvas.current?.getContext("2d");
-    if (!context) return;
-    context.clearRect(0, 0, 800, 420);
-    const scale = 175 / (apogee + radius);
-    const tilt = Math.cos(inclination * Math.PI / 180);
-    const position = (angle: number) => [400 + scale * a * (Math.cos(angle) - ecc),
-      210 + scale * a * Math.sqrt(1 - ecc * ecc) * Math.sin(angle) * tilt] as const;
-    if (showCircle) {
-      context.strokeStyle = "#94a3b8";
-      context.setLineDash([6, 5]);
-      context.beginPath();
-      context.ellipse(400, 210, (radius + perigee) * scale, (radius + perigee) * scale * tilt, 0, 0, 2 * Math.PI);
-      context.stroke();
-      context.setLineDash([]);
-    }
-    context.fillStyle = "#164e63";
-    context.beginPath(); context.arc(400, 210, radius * scale, 0, 2 * Math.PI); context.fill();
-    context.strokeStyle = "#38bdf8";
-    context.beginPath();
-    for (let i = 0; i <= 180; i++) {
-      const [x, y] = position(i * 2 * Math.PI / 180);
-      if (!i) context.moveTo(x, y);
-      else context.lineTo(x, y);
-    }
-    context.stroke();
-    const [x, y] = position(anomaly);
-    context.fillStyle = "#facc15";
-    context.beginPath(); context.arc(x, y, 5, 0, 2 * Math.PI); context.fill();
-    if (rotation) {
-      const earthAngle = phase / 100 * period / 86164 * 2 * Math.PI;
-      context.fillStyle = "#7dd3fc";
-      context.beginPath();
-      context.arc(400 + Math.cos(earthAngle) * radius * scale, 210 + Math.sin(earthAngle) * radius * scale, 4, 0, 2 * Math.PI);
-      context.fill();
-    }
-  }, [a, anomaly, apogee, ecc, inclination, perigee, phase, period, rotation, showCircle]);
-  return <div className="space-y-5">
-    <PageTitle title={tr(lang, "Simulation lab", "Laboratorium symulacji")}
-      description={tr(lang, "Educational two-body model. Adjust one idealized orbit and compare it with a circular orbit at its perigee altitude.",
-        "Edukacyjny model dwóch ciał. Dopasuj orbitę idealną i porównaj ją z orbitą kołową na wysokości jej perygeum.")} />
-    <Card className={panelClass}>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <label className="grid gap-1 text-sm">{tr(lang, "Perigee", "Perygeum")} · {perigee} km
-          <input type="range" min={150} max={8000} step={50} value={perigee} onChange={event => setPerigee(Number(event.target.value))} /></label>
-        <label className="grid gap-1 text-sm">{tr(lang, "Eccentricity", "Mimośród")} · {ecc.toFixed(2)}
-          <input type="range" min={0} max={0.8} step={0.01} value={ecc} onChange={event => setEcc(Number(event.target.value))} /></label>
-        <label className="grid gap-1 text-sm">{tr(lang, "Inclination", "Inklinacja")} · {inclination}°
-          <input type="range" min={0} max={89} value={inclination} onChange={event => setInclination(Number(event.target.value))} /></label>
-      </div>
-      <canvas ref={canvas} width={800} height={420} className="mx-auto w-full max-w-3xl rounded-md bg-slate-950/70"
-        role="img" aria-label={tr(lang, "Projected two-body orbit", "Rzut orbity dwóch ciał")} />
-      <div className="flex flex-wrap items-center gap-4">
-        <Button size="sm" variant="outline" onClick={() => setPlaying(!playing)}>
-          {playing ? tr(lang, "Pause", "Pauza") : tr(lang, "Play", "Odtwórz")}</Button>
-        <input aria-label={tr(lang, "Orbital phase", "Faza orbitalna")} type="range" min={0} max={100} step={0.1} value={phase}
-          onChange={event => { setPlaying(false); setPhase(Number(event.target.value)); }} />
-        <label className="text-sm"><input type="checkbox" checked={showCircle} onChange={event => setShowCircle(event.target.checked)} /> {tr(lang, "Circular reference", "Orbita kołowa")}</label>
-        <label className="text-sm"><input type="checkbox" checked={rotation} onChange={event => setRotation(event.target.checked)} /> {tr(lang, "Earth rotation marker", "Znacznik obrotu Ziemi")}</label>
-      </div>
-      <p className="text-sm">{tr(lang, "Apogee", "Apogeum")} {apogee.toFixed(0)} km · {tr(lang, "Period", "Okres")} {(period / 60).toFixed(1)} min · {tr(lang, "Speed", "Prędkość")} {velocity.toFixed(2)} km/s</p>
-      <Link className={linkClass} to="/space-weather/atmosphere">{tr(lang, "Explore atmospheric drag", "Przeanalizuj opór atmosferyczny")}</Link>
-    </Card>
-    <FlybyExercise lang={lang} />
-  </div>;
-}
-
 function FlybyExercise({ lang }: { lang: Language }) {
   const [altitude, setAltitude] = useState(10000);
   const [speed, setSpeed] = useState(15);
@@ -182,15 +106,12 @@ function FlybyExercise({ lang }: { lang: Language }) {
         "Przeanalizuj odległość od środka Ziemi podczas przelotu idealizowanej asteroidy ze stałą prędkością względną. Ćwiczenie używa ruchu prostoliniowego i pomija odchylenie grawitacyjne.")} />
     <Card className={panelClass}>
       <div className="grid gap-3 sm:grid-cols-3">
-        <label className="grid gap-1 text-sm">{tr(lang, "Closest altitude", "Najmniejsza wysokość")} · {altitude} km
-          <input type="range" min={500} max={60000} step={500} value={altitude} onChange={event => setAltitude(Number(event.target.value))} />
-        </label>
-        <label className="grid gap-1 text-sm">{tr(lang, "Relative speed", "Prędkość względna")} · {speed} km/s
-          <input type="range" min={2} max={70} value={speed} onChange={event => setSpeed(Number(event.target.value))} />
-        </label>
-        <label className="grid gap-1 text-sm">{tr(lang, "Time from closest approach", "Czas od największego zbliżenia")} · {offset} min
-          <input type="range" min={-60} max={60} value={offset} onChange={event => setOffset(Number(event.target.value))} />
-        </label>
+        <LabSlider label={tr(lang, "Closest altitude", "Najmniejsza wysokość")} min={500} max={60000} step={500} value={altitude}
+          format={n => n.toLocaleString(lang) + " km"} onChange={setAltitude} />
+        <LabSlider label={tr(lang, "Relative speed", "Prędkość względna")} min={2} max={70} value={speed}
+          format={n => n + " km/s"} onChange={setSpeed} />
+        <LabSlider label={tr(lang, "Time from closest approach", "Czas od największego zbliżenia")} min={-60} max={60} value={offset}
+          format={n => n + " min"} onChange={setOffset} />
       </div>
       <p className="text-sm">{tr(lang, "Distance from Earth’s center", "Odległość od środka Ziemi")} · {Math.round(distance(offset)).toLocaleString(lang)} km</p>
     </Card>

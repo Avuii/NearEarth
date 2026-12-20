@@ -42,6 +42,19 @@ export function MissionOverview({ lang, watched }: { lang: Language; watched: nu
     <PageTitle title={tr(lang, "Mission overview", "Przegląd misji")}
       description={tr(lang, "Near-Earth flybys, active orbital objects and space weather in one view.",
         "Przeloty obiektów bliskich Ziemi, aktywne obiekty orbitalne i pogoda kosmiczna w jednym widoku.")} />
+    <Card className={panelClass}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-semibold">{tr(lang, "Orbital visualization", "Wizualizacja orbit")}</h2>
+        <Link className={linkClass + " text-sm"} to="/watchlist">{tr(lang, "Watched objects", "Obserwowane obiekty")} · {watched}</Link>
+      </div>
+      <div className="flex flex-wrap gap-2" role="group" aria-label={tr(lang, "Orbital view", "Widok orbit")}>
+        {[["solar", tr(lang, "Solar System", "Układ Słoneczny")], ["earth", tr(lang, "Earth orbit", "Orbity Ziemi")]].map(([id, label]) =>
+          <button key={id} className="rounded-md border border-border px-3 py-2 text-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+            aria-pressed={earth === (id === "earth")} onClick={() => setParams(id === "earth" ? { view: "earth" } : {})}>{label}</button>)}
+      </div>
+      {earth ? catalog.data ? <OrbitPreview lang={lang} objects={catalog.data.items} /> : <LoadState lang={lang} {...catalog} />
+        : <Suspense fallback={<LoadState lang={lang} />}><SolarSystem lang={lang} apiAsteroids={nasa.data?.objects ?? []} /></Suspense>}
+    </Card>
     <div className="grid gap-4 lg:grid-cols-3">
       <Card className={panelClass}>
         <h2 className="font-semibold"><Link className={linkClass} to="/asteroids">{tr(lang, "Asteroid monitoring", "Monitoring asteroid")}</Link></h2>
@@ -83,18 +96,5 @@ export function MissionOverview({ lang, watched }: { lang: Language; watched: nu
           {newest && " · " + newest.product_id + " · " + newest.issue_datetime + " UTC"}</p>
       </Card>
     </div>
-    <Card className={panelClass}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-semibold">{tr(lang, "Orbital visualization", "Wizualizacja orbit")}</h2>
-        <Link className={linkClass + " text-sm"} to="/watchlist">{tr(lang, "Watched objects", "Obserwowane obiekty")} · {watched}</Link>
-      </div>
-      <div className="flex flex-wrap gap-2" role="group" aria-label={tr(lang, "Orbital view", "Widok orbit")}>
-        {[["solar", tr(lang, "Solar System", "Układ Słoneczny")], ["earth", tr(lang, "Earth orbit", "Orbity Ziemi")]].map(([id, label]) =>
-          <button key={id} className="rounded-md border border-border px-3 py-2 text-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-            aria-pressed={earth === (id === "earth")} onClick={() => setParams(id === "earth" ? { view: "earth" } : {})}>{label}</button>)}
-      </div>
-      {earth ? catalog.data ? <OrbitPreview lang={lang} objects={catalog.data.items} /> : <LoadState lang={lang} {...catalog} />
-        : <Suspense fallback={<LoadState lang={lang} />}><SolarSystem lang={lang} apiAsteroids={nasa.data?.objects ?? []} /></Suspense>}
-    </Card>
   </div>;
 }

@@ -25,7 +25,7 @@ export const moduleLinks: Module[] = [
     ["history", "History", "Historia"], ["space-weather", "Official bulletins", "Oficjalne komunikaty"],
   ] },
   { id: "education", en: "Education", pl: "Edukacja", tabs: [
-    ["", "Asteroids", "Asteroidy"], ["satellites", "Satellites", "Satelity"], ["space-weather", "Space weather", "Pogoda kosmiczna"],
+    ["", "Learning center", "Centrum edukacji"], ["satellites", "Satellites", "Satelity"], ["space-weather", "Space weather", "Pogoda kosmiczna"],
     ["orbits", "Orbital mechanics", "Mechanika orbitalna"], ["glossary", "Glossary", "Słownik"], ["lab", "Simulation lab", "Laboratorium"],
   ] },
 ];

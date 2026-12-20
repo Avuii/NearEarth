@@ -49,9 +49,10 @@ export function EarthOrbit({ objects, initialId, lang, initialTime, catalogTotal
     const host = mount.current;
     if (!host) return;
     let renderer: THREE.WebGLRenderer;
-    try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); }
+    try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false }); }
     catch { setWebgl(false); return; }
     const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x02040a);
     const camera = new THREE.PerspectiveCamera(42, 1, 0.015, 300);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -219,7 +220,7 @@ export function EarthOrbit({ objects, initialId, lang, initialTime, catalogTotal
       <Button size="sm" variant="outline" onClick={() => { setSpeed(0); setTime(time + 900000); }}>+15 min</Button>
       <Button size="sm" variant="outline" onClick={() => { setFollow(false); reset.current(); }}>{tr(lang, "Reset camera", "Reset kamery")}</Button>
     </div>
-    <div ref={mount} className={webgl ? "h-[350px] overflow-hidden rounded-lg bg-slate-950/70 sm:h-[480px]" : "hidden"} />
+    <div ref={mount} className={webgl ? "h-[350px] overflow-hidden rounded-lg border border-white/5 bg-[#02040a] sm:h-[480px]" : "hidden"} />
     {!webgl && <p role="status">{tr(lang, "3D view requires WebGL.", "Widok 3D wymaga WebGL.")}</p>}
     <div className="flex flex-wrap gap-4 text-sm">
       <label><input type="checkbox" checked={follow} onChange={event => setFollow(event.target.checked)} /> {tr(lang, "Follow object", "Śledź obiekt")}</label>

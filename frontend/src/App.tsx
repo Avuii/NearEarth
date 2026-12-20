@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
-import { Activity, Languages } from "lucide-react";
+import { Activity, Languages, BookOpen, Satellite, Sun, Orbit, LibraryBig, FlaskConical } from "lucide-react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import logo from "./assets/logo.png";
 import { StarfieldBackground } from "./components/starfield-background";
@@ -13,6 +13,8 @@ import { type WatchedSatellite } from "./features/satellite-api";
 import { moduleLinks } from "./features/navigation";
 import { SatelliteWatchlist } from "./features/satellite-watchlist";
 import { MonitoringAlertCount, MonitoringAlerts } from "./features/monitoring-alerts";
+
+const educationTabIcons = { "": BookOpen, satellites: Satellite, "space-weather": Sun, orbits: Orbit, glossary: LibraryBig, lab: FlaskConical };
 
 const MissionOverview = lazy(() => import("./features/mission-overview").then(m => ({ default: m.MissionOverview })));
 const DashboardPage = lazy(() => import("./components/dashboard-page").then(m => ({ default: m.DashboardPage })));
@@ -152,14 +154,14 @@ export default function App() {
     }
 
   return (
-    <div className="dark min-h-screen w-full overflow-x-clip bg-gradient-to-br from-background via-background to-slate-950 text-foreground">
+    <div className="dark min-h-dvh w-full overflow-x-clip bg-gradient-to-br from-background via-background to-slate-950 text-foreground">
       <StarfieldBackground />
       <MonitoringAlerts lang={lang} />
       <div className="pointer-events-none fixed inset-0 z-0 opacity-40">
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(56,189,248,0.16),transparent_34%),radial-gradient(circle_at_80%_10%,rgba(168,85,247,0.13),transparent_32%),radial-gradient(circle_at_50%_90%,rgba(14,165,233,0.12),transparent_35%)]" />
       </div>
-      <div className="relative z-10">
-        <header className="sticky top-0 z-50 border-b border-border bg-background/85 backdrop-blur-xl">
+      <div className="relative z-10 flex min-h-dvh flex-col">
+        <header className="sticky top-0 z-50 shrink-0 border-b border-border bg-background/85 backdrop-blur-xl">
           <div className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-3 py-2 sm:px-5 md:grid-cols-[auto_minmax(0,1fr)_auto] 2xl:grid-cols-[auto_auto_minmax(0,1fr)_auto] 2xl:gap-4 2xl:py-3">
             <Link to="/" className="col-start-1 row-start-1 flex w-fit items-center gap-2">
               <img src={logo} alt="" className="size-9 shrink-0 object-contain sm:size-11" />
@@ -191,20 +193,23 @@ export default function App() {
             </div>
           </div>
         </header>
-        <main className="relative z-10 mx-auto w-full max-w-7xl px-3 py-5 sm:px-5 sm:py-8 lg:px-8">
+        <main className="relative z-10 mx-auto w-full max-w-7xl flex-1 px-3 py-5 sm:px-5 sm:py-8 lg:px-8">
           {validModule && validModule.tabs.length > 0 && <nav aria-label={tr(lang, "Module navigation", "Nawigacja modułu")}
-            className="mb-6 flex flex-wrap gap-2 border-b border-border pb-3">
-            {validModule.tabs.map(([path, en, pl]) => <NavLink key={path} to={"/" + module + (path ? "/" + path : "")} end
-              className="rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground aria-[current=page]:bg-secondary aria-[current=page]:text-cyan-300">
-              {tr(lang, en, pl)}
-            </NavLink>)}
+            className={module === "education" ? "mb-6 flex flex-wrap gap-1 rounded-2xl border border-white/10 bg-white/[0.025] p-1" : "mb-6 flex flex-wrap gap-2 border-b border-border pb-3"}>
+            {validModule.tabs.map(([path, en, pl]) => {
+              const Icon = module === "education" ? educationTabIcons[path as keyof typeof educationTabIcons] : undefined;
+              return <NavLink key={path} to={"/" + module + (path ? "/" + path : "")} end
+                className={module === "education" ? "flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium text-muted-foreground transition hover:bg-white/[0.06] hover:text-foreground aria-[current=page]:bg-cyan-300 aria-[current=page]:text-slate-950" : "rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground aria-[current=page]:bg-secondary aria-[current=page]:text-cyan-300"}>
+                {Icon && <Icon className="h-4 w-4" aria-hidden="true"/>}{tr(lang, en, pl)}
+              </NavLink>;
+            })}
             {section === "object" && <span aria-current="page" className="px-3 py-1.5 text-sm text-cyan-300">
               {tr(lang, "Object details", "Szczegóły obiektu")}
             </span>}
           </nav>}
           <Suspense fallback={<LoadState lang={lang} />}>{content}</Suspense>
         </main>
-        <footer className="mt-16 border-t border-border bg-background/85 backdrop-blur-xl">
+        <footer className="mt-16 shrink-0 border-t border-border bg-background/85 backdrop-blur-xl">
           <div className="mx-auto flex max-w-7xl flex-col justify-between gap-2 px-5 py-6 text-sm text-muted-foreground md:flex-row">
             <p>{tr(lang, "Data sources", "Źródła danych")} · <a className={linkClass} href="https://api.nasa.gov/">NASA</a> ·
               {" "}<a className={linkClass} href="https://celestrak.org/">CelesTrak</a> ·

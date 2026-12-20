@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const test = require("node:test");
 const { chromium } = require("playwright-core");
+const path = require("node:path");
 
 const origin = "http://127.0.0.1:5180";
 const epochUtc = "2026-11-28T21:05:16.896192Z";
@@ -25,7 +26,7 @@ async function waitForVite() {
   throw new Error("Could not start local Vite test server on port 5180");
 }
 
-test("responsive navigation, source errors, catalog search, watchlist, localization and pass rules", { timeout: 90000 }, async () => {
+test("responsive navigation, source errors, catalog search, watchlist, localization and pass rules", { timeout: 120000 }, async () => {
   const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "5180", "--strictPort"], {
     env: { ...process.env, VITE_API_URL: origin }, stdio: "ignore", windowsHide: true
   });
@@ -117,6 +118,19 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
       return route.fulfill({ status: 503, json: { status: "unavailable" } });
     });
 
+    await page.goto(origin + "/#/asteroids/catalog");
+    await page.getByRole("heading", { name: "Asteroid database lookup" }).waitFor();
+    assert.ok(await page.locator("footer").evaluate(node => node.getBoundingClientRect().bottom >= innerHeight - 1));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    assert.ok(await page.locator("footer").evaluate(node => Math.abs(node.getBoundingClientRect().bottom - innerHeight) <= 1));
+    await page.goto(origin + "/#/");
+    const orbitHeading = page.getByRole("heading", { name: "Orbital visualization" });
+    const monitoringHeading = page.getByRole("heading", { name: "Asteroid monitoring" });
+    await orbitHeading.waitFor();
+    await monitoringHeading.waitFor();
+    assert.ok((await orbitHeading.boundingBox()).y < (await monitoringHeading.boundingBox()).y);
+    await page.setViewportSize({ width: 375, height: 812 });
+
     await page.goto(origin + "/#/satellites/catalog");
     await page.getByRole("heading", { name: "Satellite catalog" }).waitFor();
     await page.getByRole("link", { name: "ISS (ZARYA)" }).waitFor();
@@ -177,6 +191,17 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     await page.getByRole("heading", { name: "Definitive Kp archive" }).waitFor();
     await page.getByLabel("Days through latest archived date").selectOption("30");
     await page.getByText(/1 \/ 2 three-hour intervals at Kp ≥ 5/).waitFor();
+    const chart = page.locator(".space-chart-plot").first();
+    await chart.waitFor();
+    assert.equal(await chart.evaluate(element => getComputedStyle(element).animationName), "chart-reveal");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await chart.evaluate(element => getComputedStyle(element).animationName), "none");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    if (process.env.NEAREARTH_QA_DIR) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await chart.locator("..").screenshot({ path: path.join(process.env.NEAREARTH_QA_DIR, "chart.png"), animations: "disabled" });
+      await page.setViewportSize({ width: 375, height: 812 });
+    }
     await page.getByRole("link", { name: /GFZ Helmholtz Centre/ }).waitFor();
     await search.fill("Eros");
     const jplLookup = page.getByRole("option", { name: /Look up in JPL SBDB/ });
@@ -209,6 +234,100 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     await page.locator('canvas[aria-label="Earth orbit visualization"]').hover();
     await page.mouse.wheel(0, 2000);
     await page.getByText(/Rendered markers (120|60|30) \/ 240/).waitFor({ timeout: 15000 });
+    const darkCanvas = page.locator('canvas[aria-label="Earth orbit visualization"]');
+    assert.equal(await darkCanvas.evaluate(canvas => getComputedStyle(canvas.parentElement).backgroundColor), "rgb(2, 4, 10)");
+    if (process.env.NEAREARTH_QA_DIR) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.getByRole("button", { name: "Reset camera" }).click();
+      await darkCanvas.screenshot({ path: path.join(process.env.NEAREARTH_QA_DIR, "earth-orbit.png") });
+      await page.setViewportSize({ width: 375, height: 812 });
+    }
+    await page.goto(origin + "/#/education/satellites");
+    await page.getByRole("heading", { name: "Space debris" }).waitFor();
+    const illustration = page.locator('[data-illustration-id="topic-debris"] svg');
+    await illustration.scrollIntoViewIfNeeded();
+    assert.equal(await page.locator(".education-topic-card svg[role=img]").count(), 4);
+    assert.equal(await illustration.getAttribute("role"), "img");
+    if (process.env.NEAREARTH_QA_DIR) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: path.join(process.env.NEAREARTH_QA_DIR, "education-satellites.png") });
+      await page.setViewportSize({ width: 375, height: 812 });
+    }
+    await page.goto(origin + "/#/education");
+    await page.getByRole("button", { name: "Solar System", exact: true }).click();
+    await page.locator('[data-illustration-id="solarSystem-sun"]').waitFor();
+    assert.equal(await page.locator(".education-topic-card svg[role=img]").count(), 13);
+    if (process.env.NEAREARTH_QA_DIR) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: path.join(process.env.NEAREARTH_QA_DIR, "education-planets.png") });
+      await page.setViewportSize({ width: 375, height: 812 });
+    }
+    for (const [name, count] of [["Basics", 4], ["Risk & alerts", 4], ["Measurements", 12], ["Asteroids", 12], ["Space objects", 13]]) {
+      await page.getByRole("button", { name, exact: true }).click();
+      assert.equal(await page.locator(".education-topic-card svg[role=img]").count(), count);
+      assert.equal(await page.locator(".education-topic-card img").count(), 0);
+    }
+    await page.goto(origin + "/#/education/space-weather");
+    const flareFrame = page.locator('[data-illustration-id="topic-flare"]');
+    await flareFrame.scrollIntoViewIfNeeded();
+    await flareFrame.focus();
+    await page.waitForFunction(() => document.querySelector('[data-illustration-id="topic-flare"]')?.dataset.visible === "true");
+    const pulse = flareFrame.locator(".edu-pulse");
+    assert.equal(await pulse.evaluate(node => getComputedStyle(node).animationPlayState), "running");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await pulse.evaluate(node => getComputedStyle(node).animationName), "none");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    assert.equal(await page.locator(".education-topic-card svg[role=img]").count(), 6);
+    await page.goto(origin + "/#/education/orbits");
+    await page.locator('[data-illustration-id="topic-regimes"]').waitFor();
+    assert.equal(await page.locator(".education-topic-card svg[role=img]").count(), 4);
+    await page.goto(origin + "/#/education/glossary");
+    await page.locator('[data-illustration-id="topic-neo"]').waitFor();
+    assert.equal(await page.locator(".education-topic-card svg[role=img]").count(), 16);
+    const definitionIds = await page.locator(".education-illustration defs [id]").evaluateAll(nodes => nodes.map(node => node.id));
+    assert.equal(new Set(definitionIds).size, definitionIds.length);
+    await page.goto(origin + "/#/education/lab");
+    await page.getByRole("heading", { name: "Orbital laboratory" }).waitFor();
+    const lab = page.locator(".lab-shell");
+    await lab.locator("canvas").waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await page.getByLabel("Educational preset").selectOption("geo");
+    await lab.getByText("35,786", { exact: false }).first().waitFor();
+    await page.getByRole("button", { name: "2D", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: "2D", exact: true }).getAttribute("aria-pressed"), "true");
+    await page.getByRole("button", { name: "Top", exact: true }).click();
+    await page.getByRole("button", { name: "3D", exact: true }).click();
+    for (const label of ["Reference orbit", "Earth rotation", "Spatial grid", "Orbital labels", "Velocity vector", "Trajectory trail"]) {
+      const toggle = page.getByRole("switch", { name: label, exact: true });
+      const original = await toggle.isChecked();
+      await toggle.click();
+      assert.equal(await toggle.isChecked(), !original);
+    }
+    await page.getByRole("button", { name: "Restore defaults" }).click();
+    const perigee = page.getByRole("slider", { name: /^Perigee/ });
+    await perigee.focus();
+    await perigee.press("ArrowRight");
+    assert.equal(await perigee.inputValue(), "401");
+    await page.getByRole("button", { name: "Restore defaults" }).click();
+    await page.getByLabel("Playback speed").selectOption("100");
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await page.waitForFunction(() => Number(document.querySelector('.lab-playback input[type="range"]').value) > 0);
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await page.getByRole("button", { name: "Restart", exact: true }).click();
+    assert.equal(await page.getByRole("slider", { name: "Simulation timeline" }).inputValue(), "0");
+    await page.getByRole("button", { name: "Reset camera" }).click();
+    await page.getByRole("button", { name: "Fullscreen", exact: true }).click();
+    await page.waitForFunction(() => document.fullscreenElement?.classList.contains("lab-shell"));
+    await page.getByRole("button", { name: "Exit fullscreen" }).click();
+    await page.waitForFunction(() => !document.fullscreenElement);
+    if (process.env.NEAREARTH_QA_DIR) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: path.join(process.env.NEAREARTH_QA_DIR, "orbital-lab.png") });
+      await page.setViewportSize({ width: 375, height: 812 });
+    }
     await page.goto(origin + "/#/space-weather/aurora");
     await page.getByText("The data source is currently unavailable.").waitFor();
     await page.getByRole("button", { name: "Switch to Polish" }).click();

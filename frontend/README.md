@@ -43,3 +43,7 @@ npm audit
 To run the browser regression test, install Chromium with `npx playwright-core install chromium` or point `NEAREARTH_BROWSER_PATH` to an installed Chromium-based browser. Run `npm run test:browser` from `frontend`. The test serves Vite on port 5180 and intercepts API requests with fixtures.
 
 See [monitoring architecture, source configuration, and API references](../docs/MONITORING.md).
+
+## Education illustrations
+
+The education cards use unique inline SVG compositions in src/features/education-illustrations.tsx with reusable symbols, bilingual accessible titles and schematic labels. Animations play only while a visible card is hovered or focused and respect reduced-motion preferences. Registry coverage is tested with npm test.
