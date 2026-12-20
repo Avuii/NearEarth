@@ -8,6 +8,7 @@ export interface Catalog extends Source {
   inclination: Record<string, number>; altitude: Record<string, number>;
   metadata?: Record<number, Metadata> | null; metadataSource?: Source | null;
   layers?: Record<string, number> | null; launchYears?: Record<string, number> | null;
+  density?: number[][]; sceneItems?: Elements[] | null;
 }
 
 export function getCatalog(query = "") {

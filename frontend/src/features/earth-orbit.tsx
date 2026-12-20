@@ -8,13 +8,14 @@ import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { earthRadius, groundTrack, makeOrbit, stateAt, sunDirection, type Elements } from "./orbits";
 import { formatUtc, inputClass, panelClass, tr } from "./shared";
+import { markerIndices, orbitMarkerStride } from "./orbit-lod";
 
 function globeVector({ x, y, z }: { x: number; y: number; z: number }, scale = earthRadius) {
   return new THREE.Vector3(x / scale, z / scale, -y / scale);
 }
 
-export function EarthOrbit({ objects, initialId, lang, initialTime }: {
-  objects: Elements[]; initialId?: number; lang: Language; initialTime?: number;
+export function EarthOrbit({ objects, initialId, lang, initialTime, catalogTotal }: {
+  objects: Elements[]; initialId?: number; lang: Language; initialTime?: number; catalogTotal?: number;
 }) {
   const [selected, select] = useState(initialId ?? objects[0]?.noradId);
   const [time, setTime] = useState(() => initialTime ?? Date.now());
@@ -23,6 +24,7 @@ export function EarthOrbit({ objects, initialId, lang, initialTime }: {
   const [track, setTrack] = useState(true);
   const [orbits, setOrbits] = useState(true);
   const [webgl, setWebgl] = useState(true);
+  const [markerCount, setMarkerCount] = useState(0);
   const mount = useRef<HTMLDivElement>(null);
   const reset = useRef<() => void>(() => {});
   const frame = useRef({ selected, time, follow, track, orbits, select });
@@ -117,14 +119,19 @@ export function EarthOrbit({ objects, initialId, lang, initialTime }: {
     let previousTime = NaN;
     let previousId: number | undefined;
     let previousTrack = NaN;
+    let previousStride = 0;
+    let previousMarkerCount = -1;
     renderer.setAnimationLoop(() => {
       const now = frame.current;
-      if (now.time !== previousTime || now.selected !== previousId) {
+      const stride = orbitMarkerStride(entries.length, camera.position.distanceTo(controls.target));
+      if (now.time !== previousTime || now.selected !== previousId || stride !== previousStride) {
         const angle = gstime(new Date(now.time));
         sunlight.position.copy(globeVector(eciToEcf(sunDirection(now.time), angle), 1));
         validIds.length = 0;
         highlight.visible = false;
-        for (const entry of entries) {
+        const selectedIndex = entries.findIndex(entry => entry.elements.noradId === now.selected);
+        for (const index of markerIndices(entries.length, stride, selectedIndex)) {
+          const entry = entries[index];
           const position = stateAt(entry.orbit, now.time);
           if (!position) continue;
           const point = globeVector(position.fixed);
@@ -138,6 +145,10 @@ export function EarthOrbit({ objects, initialId, lang, initialTime }: {
         pointsGeometry.setDrawRange(0, validIds.length);
         coordinates.needsUpdate = true;
         pointsGeometry.computeBoundingSphere();
+        if (previousMarkerCount !== validIds.length) {
+          previousMarkerCount = validIds.length;
+          setMarkerCount(validIds.length);
+        }
         if (now.selected !== previousId || !Number.isFinite(previousTrack) || Math.abs(now.time - previousTrack) >= 15000) {
           const entry = entries.find(row => row.elements.noradId === now.selected);
           const samples = entry ? groundTrack(entry.orbit, now.time, 0.25) : [];
@@ -159,6 +170,7 @@ export function EarthOrbit({ objects, initialId, lang, initialTime }: {
         }
         previousTime = now.time;
         previousId = now.selected;
+        previousStride = stride;
       }
       orbitLine.visible = now.orbits && highlight.visible;
       trackLine.visible = now.track && highlight.visible;
@@ -219,6 +231,11 @@ export function EarthOrbit({ objects, initialId, lang, initialTime }: {
       ? `${active?.elements.name} · ${state.latitude.toFixed(2)}°, ${state.longitude.toFixed(2)}° · ${state.altitude.toFixed(1)} km · ${state.speed.toFixed(3)} km/s`
       : tr(lang, "Position unavailable. Propagation is limited to seven days around the element epoch.", "Pozycja niedostępna. Propagacja jest ograniczona do siedmiu dni od epoki elementów.")}</p>
     <p className="text-xs text-muted-foreground">{tr(lang, "Position and tracks are SGP4 estimates. The yellow marker represents the selected object.", "Pozycja i ślady to szacunki SGP4. Żółty znacznik wskazuje wybrany obiekt.")}</p>
+    {catalogTotal !== undefined && <p className="text-xs text-muted-foreground" aria-live="off">
+      {tr(lang, "Rendered markers", "Renderowane znaczniki")} {markerCount.toLocaleString(lang)} / {objects.length.toLocaleString(lang)}
+      {" · "}{tr(lang, "Filtered catalog", "Katalog po filtrowaniu")} {catalogTotal.toLocaleString(lang)}
+      {" · "}{tr(lang, "Zoom in for more detail.", "Przybliż, aby zwiększyć szczegółowość.")}
+    </p>}
     {initialTime !== undefined && objects.length === 2 && <p className="text-xs text-pink-300">
       {tr(lang, "Comparison trajectory", "Trajektoria porównawcza")} · {objects.find(item => item.noradId !== selected)?.name}
     </p>}

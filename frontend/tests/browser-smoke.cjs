@@ -25,7 +25,7 @@ async function waitForVite() {
   throw new Error("Could not start local Vite test server on port 5180");
 }
 
-test("responsive navigation, source errors, catalog search, watchlist, localization and pass rules", { timeout: 45000 }, async () => {
+test("responsive navigation, source errors, catalog search, watchlist, localization and pass rules", { timeout: 90000 }, async () => {
   const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "5180", "--strictPort"], {
     env: { ...process.env, VITE_API_URL: origin }, stdio: "ignore", windowsHide: true
   });
@@ -41,6 +41,7 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     let submittedSpeed;
     let submittedDays;
     let plannedIds;
+    let sceneSize;
     let jplLookups = 0;
     page.on("pageerror", error => errors.push(error.message));
     await page.clock.setFixedTime(clock);
@@ -68,6 +69,14 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
         ] } });
       }
       if (url.pathname === "/api/satellites") {
+        if (url.searchParams.get("sceneSize")) {
+          sceneSize = url.searchParams.get("sceneSize");
+          const sceneItems = Array.from({ length: 240 }, (_, i) => ({ ...iss, noradId: 25544 + i,
+            name: "Tracked object " + i, meanAnomaly: (iss.meanAnomaly + i * 1.5) % 360 }));
+          return route.fulfill({ json: { ...snapshot, items: sceneItems.slice(0, 1), sceneItems, total: 240,
+            page: 1, size: 200, distribution: { LEO: 240 }, inclination: { "40–60": 240 }, altitude: { "<500": 240 },
+            density: Array.from({ length: 5 }, (_, i) => Array.from({ length: 9 }, (_, j) => i === 0 && j === 2 ? 240 : 0)) } });
+        }
         if (url.searchParams.has("noradIds")) plannedIds = url.searchParams.get("noradIds");
         const empty = url.searchParams.get("q") && url.searchParams.get("q") !== "25544";
         return route.fulfill({ json: { ...snapshot, items: empty ? [] : [iss], total: empty ? 0 : 1,
@@ -193,6 +202,13 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     await page.getByRole("heading", { name: "Local asteroid archive" }).waitFor();
     await page.getByText("No stored encounters in this window.").waitFor();
     await page.getByText("2026-11-29 – 2026-12-05").waitFor();
+    await page.goto(origin + "/#/satellites/debris");
+    await page.getByRole("heading", { name: "Orbital concentration map" }).waitFor();
+    assert.equal(sceneSize, "2000");
+    await page.getByText("Rendered markers 240 / 240", { exact: false }).waitFor({ timeout: 15000 });
+    await page.locator('canvas[aria-label="Earth orbit visualization"]').hover();
+    await page.mouse.wheel(0, 2000);
+    await page.getByText(/Rendered markers (120|60|30) \/ 240/).waitFor({ timeout: 15000 });
     await page.goto(origin + "/#/space-weather/aurora");
     await page.getByText("The data source is currently unavailable.").waitFor();
     await page.getByRole("button", { name: "Switch to Polish" }).click();

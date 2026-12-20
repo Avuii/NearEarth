@@ -13,6 +13,7 @@ import { downloadJson, formatUtc, inputClass, linkClass, LoadState, PageTitle,
 
 import { getCatalog, getSatellite, satelliteLink, type WatchedSatellite } from './satellite-api';
 import { OrbitPreview } from './orbit-preview';
+import { OrbitDensity } from './orbit-density';
 import { satelliteGroups as groups } from './satellite-groups';
 
 const debrisGroups = groups.slice(-4);
@@ -63,6 +64,7 @@ export function SatelliteCatalog({ lang, view }: { lang: Language; view: "overvi
   if (enriched) request.set("metadata", "true");
   if (enriched && objectType) request.set("objectType", objectType);
   if (debris && layers.length < debrisLayers.length) request.set("layers", layers.join(",") || "none");
+  if (view === "tracker" || debris) request.set("sceneSize", "2000");
   const key = request.toString();
   const load = useLoad(key, () => getCatalog(key));
   const headings = {
@@ -137,7 +139,8 @@ export function SatelliteCatalog({ lang, view }: { lang: Language; view: "overvi
             rows={Object.entries(data.launchYears ?? {}).map(([label, value]) => ({ label, value }))} />
         </div>
       </details>}
-      {(view === "tracker" || debris) && <OrbitPreview lang={lang} objects={data.items} />}
+      {debris && data.density && <OrbitDensity density={data.density} lang={lang} />}
+      {(view === "tracker" || debris) && <OrbitPreview lang={lang} objects={data.sceneItems ?? data.items} catalogTotal={data.total} />}
       {data.items.length > 0 ? <Card className="overflow-x-auto bg-black/65">
         <table className="w-full whitespace-nowrap text-left text-sm">
           <thead className="bg-secondary/60 text-muted-foreground"><tr>

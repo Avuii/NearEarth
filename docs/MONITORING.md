@@ -75,9 +75,13 @@ CelesTrak and NOAA are public. DONKI uses the public NASA CCMC endpoint without 
 
 ## API
 
+The satellite catalog returns a five-by-nine `density` matrix of the full filtered group. Rows represent estimated perigee bands (<500, 500–<1000, 1000–<2000, 2000–<10000 and ≥10000 km) and columns represent inclination bands of 20 degrees, including 180° in the final column. The debris view displays counts and a logarithmic colour scale. These are counts of orbital element bins.
+
+The optional `sceneSize` query parameter accepts 0–2000 and returns `sceneItems` independently of the paginated table. When the filtered group exceeds the cap, the server selects evenly spaced entries in NORAD ID order. The 3D view adjusts the marker stride according to camera distance and preserves the selected object. It reports propagated markers, loaded scene elements and total filtered records. Individual positions remain subject to the existing seven-day SGP4 propagation window.
+
 | Endpoint | Parameters and response |
 | --- | --- |
-| `GET /api/satellites` | `group`, `q`, `regime`, `sort`, 1-based `page`, `size` up to 250, `metadata`, `objectType`, `layers`. Returns elements, filtered counts, distributions and available SATCAT metadata. |
+| `GET /api/satellites` | `group`, `q`, `regime`, `sort`, 1-based `page`, `size` up to 250, `metadata`, `objectType`, `layers`, optional `sceneSize` up to 2000. Returns elements, filtered counts, distributions, density matrix and available SATCAT metadata. |
 | `GET /api/satellites/{noradId}` | `group` defaults to `stations` for ISS and `active` otherwise. Pass the originating group for other objects. `metadata=true` includes available SATCAT fields. |
 | `GET /api/space-weather/{product}` | NOAA products `scales`, `kp`, `kp-forecast`, `wind`, `magnetic`, `aurora`, `warnings`. DONKI products `flares`, `cmes`, `particles`, `arrivals`. `aurora?summary=true` returns the timestamps. |
 | `GET /health` | Application liveness. |

@@ -63,6 +63,30 @@ public class MonitoringTests
     }
 
     [Fact]
+    public async Task CatalogDensityUsesEveryFilteredObjectAndSceneIsIndependentOfPage()
+    {
+        var records = Enumerable.Range(0, 5).Select(i => Valid.Replace("25544", (25544 + i).ToString()));
+        using var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        { Content = new StringContent(Header + "\n" + string.Join('\n', records)) });
+        var controller = new SatellitesController(new SatelliteCatalog(new ClientFactory(handler), new ManualClock(),
+            new ConfigurationBuilder().Build(), NullLogger<SatelliteCatalog>.Instance));
+        Assert.IsType<BadRequestResult>(await controller.List(default, sceneSize: 2001));
+        Assert.Equal(0, handler.Calls);
+        var result = Assert.IsType<OkObjectResult>(await controller.List(default, page: 2, size: 2, sceneSize: 2));
+        var payload = JsonSerializer.SerializeToElement(result.Value);
+        Assert.Equal(5, payload.GetProperty("total").GetInt32());
+        Assert.Equal(2, payload.GetProperty("items").GetArrayLength());
+        Assert.Equal(5, payload.GetProperty("density")[0][2].GetInt32());
+        Assert.Equal(5, payload.GetProperty("density").EnumerateArray().Sum(row => row.EnumerateArray().Sum(cell => cell.GetInt32())));
+        Assert.Equal([25544, 25546], payload.GetProperty("sceneItems").EnumerateArray().Select(row => row.GetProperty("NoradId").GetInt32()));
+        var filtered = Assert.IsType<OkObjectResult>(await controller.List(default, regime: "GEO", sceneSize: 2));
+        var empty = JsonSerializer.SerializeToElement(filtered.Value);
+        Assert.Equal(0, empty.GetProperty("sceneItems").GetArrayLength());
+        Assert.Equal(0, empty.GetProperty("density").EnumerateArray().Sum(row => row.EnumerateArray().Sum(cell => cell.GetInt32())));
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
     public async Task CatalogBatchUsesExactIdsAndRejectsInvalidRequestsBeforeFetching()
     {
         var second = Valid.Replace("25544", "255441", StringComparison.Ordinal);
