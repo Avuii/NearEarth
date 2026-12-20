@@ -3,15 +3,19 @@ using System.Text.Json;
 using NearEarth.Api.Models.Dashboard;
 using NearEarth.Api.Models.Nasa;
 
+using NearEarth.Api.Data;
+
 namespace NearEarth.Api.Services;
 
 public class DashboardService
 {
     private readonly NasaNeoWsService _nasaNeoWsService;
+    private readonly AsteroidArchive? _archive;
 
-    public DashboardService(NasaNeoWsService nasaNeoWsService)
+    public DashboardService(NasaNeoWsService nasaNeoWsService, AsteroidArchive? archive = null)
     {
         _nasaNeoWsService = nasaNeoWsService;
+        _archive = archive;
     }
 
     public async Task<DashboardResponse> GetDashboardAsync(string startDate, string endDate, bool forceRefresh = false, CancellationToken cancellationToken = default)
@@ -44,6 +48,8 @@ public class DashboardService
             }
         }
 
+        if (_archive is not null)
+            await _archive.RecordAsync(startDate, endDate, feed.SyncedAtUtc, objects, cancellationToken);
         return BuildDashboardResponse(startDate, endDate, objects, feed.SyncedAtUtc);
     }
 

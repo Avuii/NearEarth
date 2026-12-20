@@ -34,13 +34,13 @@
 | 12 · Watchlist | Legacy asteroid IDs, independently namespaced satellite/ISS records, notes, filtering, object links, and last-edit timestamps. | Weather-event watch items and account sync. |
 | 13 · Alerts | Existing asteroid subscription, rules and delivery history. Browser-local Kp and pass alerts, read state, history and deduplication. Official NOAA bulletin view, scheduled Kp email opt-in, and email history filtering. | Server-side satellite rules and additional weather triggers beyond scheduled Kp. |
 | 14 · Search | Grouped pages, NASA feed asteroids, explicit JPL lookup outside the feed, searched CelesTrak groups already cached, NORAD IDs, ISS, DONKI events, glossary and keyboard controls. | Search coverage across CelesTrak groups that have never been loaded. |
-| 15 · Statistics | NASA window and PHA filters; real encounter, distance, diameter, and speed distributions; NASA and satellite JSON export; SATCAT and weather charts. | Historical archives and wider cross-product export. |
+| 15 · Statistics | NASA window and PHA filters; real encounter, distance, diameter, and speed distributions; NASA and satellite JSON export; SATCAT and weather charts; SQLite asteroid archive and synchronization history. | Wider cross-product archives and export. |
 | 16–17 · Simulation and education | Bilingual terms and articles, searchable glossary, two-body orbit and Earth rotation controls, a simplified asteroid flyby exercise, and a linked drag calculator. | Additional celestial bodies, launch calendars, and time-integrated drag. |
 | 18 · Infrastructure | Configurable request-driven refresh, coalesced in-memory cache, stale recovery, per-IP limits, liveness endpoint, structured upstream failure logs, and last-success snapshots that survive restart. | Long-term history and scheduled ingestion remain subject to source policy. |
 
 ## Verification and configuration
 
-The API and UI use the existing application directories. React Router and satellite.js are new runtime dependencies. Playwright Core is a test-only dependency. Vite was upgraded to address the dependency audit and the full frontend now has a lockfile. No new .NET package or database migration is required. See [installation and testing](../frontend/README.md) and [configuration, endpoints and scientific limitations](MONITORING.md).
+The API and UI use the existing application directories. React Router and satellite.js are runtime dependencies. Playwright Core is a test-only dependency. Vite was upgraded to address the dependency audit and the full frontend now has a lockfile. EF Core SQLite migrations run at backend startup. See [installation and testing](../frontend/README.md) and [configuration, endpoints and scientific limitations](MONITORING.md).
 
 The local full-app default is HTTP port 5272. If a local `.env` selects HTTPS port 7218, run the HTTPS backend launch profile or build with the HTTP origin override. The existing private local settings were preserved.
 
@@ -97,3 +97,10 @@ The local full-app default is HTTP port 5272. If a local `.env` selects HTTPS po
 - Added independent minimum-velocity and upcoming-encounter rules, including the shared object filters and exact future encounter times for the upcoming rule.
 - Added a GitHub Actions CI workflow for .NET 10 tests, frontend build and tests, Chromium regression, and Docker Compose health checks. Actionlint validation passed. The hosted workflow will execute after the changes are pushed.
 - Passed 42 backend tests, 12 frontend tests, the production build and the Edge regression scenario. Email delivery was tested using a simulated provider.
+
+## Database continuation
+
+- Added EF Core 10 SQLite storage and the generated initial migration. The existing `App_Data` mount stores the database.
+- Migrated subscription and delivery history data transactionally from legacy JSON, retaining the original files. The database is the active store and preserves deduplication keys and disabled subscriptions.
+- Added the NASA encounter archive and synchronization log, the archive API, bilingual archive view, chart and export. Browser watchlists remain local pending account-backed persistence.
+- Passed 44 backend tests, 12 frontend tests, production builds and the Edge scenario. On an isolated Docker stack, NASA returned 14 records and all 14 remained in the archive after API restart. A disabled legacy subscription retained its ID, state and threshold.

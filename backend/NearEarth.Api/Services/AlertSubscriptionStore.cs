@@ -1,5 +1,7 @@
 using NearEarth.Api.Models.Alerts;
 
+using NearEarth.Api.Data;
+
 namespace NearEarth.Api.Services;
 
 public class AlertSubscription
@@ -17,7 +19,8 @@ public class AlertSubscriptionStore
 {
     private readonly object _lock = new();
     private readonly SemaphoreSlim _changed = new(0, 1);
-    private readonly string _path;
+    private readonly string? _path;
+    private readonly DatabaseAlertStore? _database;
     private readonly List<AlertSubscription> _subscriptions;
 
     public AlertSubscriptionStore(IHostEnvironment environment)
@@ -27,6 +30,12 @@ public class AlertSubscriptionStore
     {
         _path = path;
         _subscriptions = AlertStorage.Read(path, new List<AlertSubscription>());
+    }
+
+    public AlertSubscriptionStore(DatabaseAlertStore database)
+    {
+        _database = database;
+        _subscriptions = database.ReadSubscriptions();
     }
 
     public AlertSubscription? Get(Guid id)
@@ -156,7 +165,8 @@ public class AlertSubscriptionStore
 
     private void Commit(List<AlertSubscription> next)
     {
-        AlertStorage.Write(_path, next);
+        if (_database is not null) _database.WriteSubscriptions(next);
+        else AlertStorage.Write(_path!, next);
         _subscriptions.Clear();
         _subscriptions.AddRange(next);
     }

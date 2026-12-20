@@ -6,6 +6,8 @@ On Windows, double-click [Start-NearEarth.cmd](../Start-NearEarth.cmd) from the 
 
 Run `Start-NearEarth.cmd stop` to stop the containers. Use `NEAREARTH_WEB_PORT` and `NEAREARTH_API_PORT` to select different ports if needed. The launcher mounts existing development settings and project user secrets read-only. For container-specific settings, copy [.env.docker.example](../.env.docker.example) to `.env.docker` at the repository root. The API defaults to NASA's public `DEMO_KEY`, which has lower request limits. The existing `App_Data` directory is shared with the backend container.
 
+The backend creates and migrates `App_Data/nearearth.db` during startup. The database retains asteroid archive data, synchronization history and email subscriptions. Legacy JSON alert files are imported once. Keep the mounted data directory when rebuilding the containers.
+
 ## Local development
 
 Run the existing ASP.NET Core application and this frontend in separate terminals. Use .NET 10 and Node.js 22.12 or newer.

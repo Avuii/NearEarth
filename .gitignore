@@ -89,6 +89,8 @@ models/
 *.sqlite
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
 
 # Package manager
 package-lock.json

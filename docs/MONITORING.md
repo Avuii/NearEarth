@@ -1,5 +1,17 @@
 # NearEarth monitoring
 
+## Database and local archive
+
+The backend uses EF Core 10 and SQLite in `App_Data/nearearth.db`. The initial migration runs at application startup. Docker retains this database in the existing mounted directory. Preserve that directory, including the SQLite database and any associated WAL files, when replacing the backend.
+
+Existing email subscriptions, delivered alert records, and deduplication keys are imported once in transactions. The original JSON files remain available as pre-migration backups. The database is the active storage after import. A single backend instance must own the data directory.
+
+Successful NASA dashboard requests record the requested date window and retrieval time in a sync log. Repeated reads of the same cached response are coalesced. Asteroid identifiers and encounter epochs organize stored close-approach data. An older response cannot overwrite a more recent record. The archive reflects retained predictions from accessed NASA date windows.
+
+`GET /api/archive/asteroids?startDate=2026-12-01&endDate=2026-12-31` reads stored records and recent overlapping sync windows without calling NASA. It supports up to 366 calendar days and returns the first 5,000 matching encounters with the total count and source retrieval timestamps. The Asteroids → Archive tab presents counts by date and JSON export.
+
+Browser watchlists remain local pending authenticated account-backed persistence.
+
 ## Catalog lookup
 
 - `GET /api/neos/close-approaches` returns the JPL CAD rolling window from 30 days before the current UTC date to 30 days after it, for near-Earth objects passing Earth within 0.05 au. It retains the JPL TDB encounter timestamps, nominal and three-sigma distance bounds, relative velocity, optional diameter, and matching total. The Asteroids → JPL close approaches tab filters and sorts the returned records locally and exports JSON. The shared JPL request gate and one-hour cache apply to both CAD and SBDB. [JPL CAD API](https://ssd-api.jpl.nasa.gov/doc/cad.html)
@@ -39,7 +51,8 @@ flowchart LR
     Cache --> SWPC["NOAA SWPC"]
     Cache --> DONKI["NASA CCMC DONKI"]
     Worker["Existing scheduled asteroid email worker"] --> Astro
-    Worker --> Files["App_Data subscription and history files"]
+    Astro --> DB[("SQLite archive and sync log")]
+    Worker --> DB
     Worker --> Email["SMTP or Resend"]
 ```
 
@@ -58,7 +71,7 @@ Satellite downloads use compressed GP CSV and the update window is at least two 
 | `Monitoring__WeatherRefreshMinutes` | NOAA refresh interval, clamped to 2–60 minutes. |
 | `Email__Provider` | Existing Resend or SMTP asteroid email delivery provider. Use .NET user secrets or deployment secrets for provider credentials. |
 
-CelesTrak and NOAA are public. DONKI uses the public NASA CCMC endpoint without credentials. Preserve the existing API content root's `App_Data` directory when redeploying with active email subscriptions. Personal watchlist data and in-app alerts persist in the browser. Existing asteroid watchlist IDs retain their original key. Satellite records are keyed by NORAD ID in their own namespace. This release introduces no database migration.
+CelesTrak and NOAA are public. DONKI uses the public NASA CCMC endpoint without credentials. Preserve the existing API content root's `App_Data` directory when redeploying with active email subscriptions. Personal watchlist data and in-app alerts persist in the browser. Existing asteroid watchlist IDs retain their original key. Satellite records are keyed by NORAD ID in their own namespace.
 
 ## API
 

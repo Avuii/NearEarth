@@ -50,6 +50,10 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     });
     await page.route("**/api/**", route => {
       const url = new URL(route.request().url());
+      if (url.pathname === "/api/archive/asteroids") return route.fulfill({ json: {
+        startDate: url.searchParams.get("startDate"), endDate: url.searchParams.get("endDate"), total: 0, items: [],
+        syncWindows: [{ startDate: "2026-11-29", endDate: "2026-12-05", retrievedAtUtc: clock.toISOString(), recordCount: 0 }],
+      } });
       if (url.pathname === "/api/dashboard") return route.fulfill({ json: {
         startDate: "2026-11-29", endDate: "2026-12-05", lastSyncedAtUtc: clock.toISOString(),
         objects: [{ id: "2000433", name: "433 Eros", closeApproachDate: "2026-11-29",
@@ -185,6 +189,10 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     await page.getByRole("link", { name: "(2026 AB)" }).waitFor();
     await page.getByLabel("Object", { exact: true }).fill("missing");
     await page.getByText("No matching encounters.").waitFor();
+    await page.goto(origin + "/#/asteroids/archive");
+    await page.getByRole("heading", { name: "Local asteroid archive" }).waitFor();
+    await page.getByText("No stored encounters in this window.").waitFor();
+    await page.getByText("2026-11-29 – 2026-12-05").waitFor();
     await page.goto(origin + "/#/space-weather/aurora");
     await page.getByText("The data source is currently unavailable.").waitFor();
     await page.getByRole("button", { name: "Switch to Polish" }).click();

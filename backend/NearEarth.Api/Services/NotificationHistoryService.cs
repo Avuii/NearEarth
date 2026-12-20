@@ -1,5 +1,7 @@
 ﻿using NearEarth.Api.Models.Alerts;
 
+using NearEarth.Api.Data;
+
 namespace NearEarth.Api.Services;
 
 public class NotificationHistoryService
@@ -8,6 +10,7 @@ public class NotificationHistoryService
     private readonly HashSet<string> _sentKeys = new();
     private readonly List<NeoAlert> _history = new();
     private readonly string? _path;
+    private readonly DatabaseAlertStore? _database;
     public SemaphoreSlim DeliveryLock { get; } = new(1, 1);
 
     public NotificationHistoryService() { }
@@ -19,6 +22,14 @@ public class NotificationHistoryService
     {
         _path = path;
         var state = AlertStorage.Read(path, new NotificationHistoryState());
+        _sentKeys.UnionWith(state.SentKeys);
+        _history.AddRange(state.History);
+    }
+
+    public NotificationHistoryService(DatabaseAlertStore database)
+    {
+        _database = database;
+        var state = database.ReadHistory();
         _sentKeys.UnionWith(state.SentKeys);
         _history.AddRange(state.History);
     }
@@ -37,7 +48,9 @@ public class NotificationHistoryService
     {
         lock (_lock)
         {
-            foreach (var (key, alert) in deliveries)
+            var pending = deliveries.Where(item => !_sentKeys.Contains(item.Key)).DistinctBy(item => item.Key).ToArray();
+            if (_database is not null) _database.AppendHistory(pending);
+            foreach (var (key, alert) in pending)
             {
                 if (_sentKeys.Add(key)) _history.Add(alert);
             }

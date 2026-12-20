@@ -4,12 +4,21 @@ using Microsoft.AspNetCore.RateLimiting;
 using NearEarth.Api.Features;
 using NearEarth.Api.Options;
 using NearEarth.Api.Services;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.Sqlite;
+using NearEarth.Api.Data;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.Configure<NasaOptions>(builder.Configuration.GetSection("Nasa"));
 
 builder.Services.AddMemoryCache();
+var databaseDirectory = Path.Combine(builder.Environment.ContentRootPath, "App_Data");
+var databasePath = Path.Combine(databaseDirectory, "nearearth.db");
+builder.Services.AddDbContextFactory<NearEarthDbContext>(options => options.UseSqlite(
+    new SqliteConnectionStringBuilder { DataSource = databasePath }.ToString()));
+builder.Services.AddSingleton<AsteroidArchive>();
+builder.Services.AddSingleton<DatabaseAlertStore>();
 
 builder.Services.AddHttpClient<NasaNeoWsService>(client => client.Timeout = TimeSpan.FromSeconds(18))
     .RemoveAllLoggers();
@@ -49,8 +58,8 @@ builder.Services.AddRateLimiter(options =>
 builder.Services.AddScoped<DashboardService>();
 builder.Services.AddScoped<AlertEvaluationService>();
 builder.Services.AddScoped<NotificationService>();
-builder.Services.AddSingleton<NotificationHistoryService>();
-builder.Services.AddSingleton<AlertSubscriptionStore>();
+builder.Services.AddSingleton(service => new NotificationHistoryService(service.GetRequiredService<DatabaseAlertStore>()));
+builder.Services.AddSingleton(service => new AlertSubscriptionStore(service.GetRequiredService<DatabaseAlertStore>()));
 builder.Services.AddScoped<AutomaticAlertProcessor>();
 builder.Services.AddHostedService<AutomaticAlertWorker>();
 
@@ -72,6 +81,10 @@ builder.Services.AddCors(options =>
 });
 
 var app = builder.Build();
+
+Directory.CreateDirectory(databaseDirectory);
+using (var context = app.Services.GetRequiredService<IDbContextFactory<NearEarthDbContext>>().CreateDbContext())
+    context.Database.Migrate();
 
 app.UseSwagger();
 app.UseSwaggerUI();

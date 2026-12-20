@@ -6,7 +6,7 @@ export const moduleLinks: Module[] = [
   { id: "", en: "Overview", pl: "Przegląd", tabs: [] },
   { id: "asteroids", en: "Asteroids", pl: "Asteroidy", tabs: [
     overview, ["flybys", "Flybys", "Przeloty"], ["close-approaches", "JPL close approaches", "Przeloty JPL"], ["catalog", "JPL catalog", "Katalog JPL"],
-    ["statistics", "Statistics", "Statystyki"],
+    ["statistics", "Statistics", "Statystyki"], ["archive", "Archive", "Archiwum"],
   ] },
   { id: "satellites", en: "Satellites", pl: "Satelity", tabs: [
     overview, ["catalog", "Catalog", "Katalog"], ["tracker", "Orbit tracker", "Śledzenie orbit"],

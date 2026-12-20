@@ -18,6 +18,7 @@ const MissionOverview = lazy(() => import("./features/mission-overview").then(m 
 const DashboardPage = lazy(() => import("./components/dashboard-page").then(m => ({ default: m.DashboardPage })));
 const FlybysPage = lazy(() => import("./components/flybys-page").then(m => ({ default: m.FlybysPage })));
 const InsightsPage = lazy(() => import("./components/insights-page").then(m => ({ default: m.InsightsPage })));
+const AsteroidArchive = lazy(() => import("./features/asteroid-archive").then(m => ({ default: m.AsteroidArchive })));
 const AsteroidSearch = lazy(() => import("./features/asteroid-search").then(m => ({ default: m.AsteroidSearch })));
 const CloseApproaches = lazy(() => import("./features/close-approaches").then(m => ({ default: m.CloseApproaches })));
 const WatchlistPage = lazy(() => import("./components/watchlist-page").then(m => ({ default: m.WatchlistPage })));
@@ -109,6 +110,7 @@ export default function App() {
           isWatched={watchlistIds.includes(id)} onToggleWatch={toggleWatchlist} onOpenPreview={openAsteroidInOrbitalPreview} />;
         else if (section === "flybys") content = <FlybysPage {...asteroidProps} />;
         else if (section === "statistics") content = <InsightsPage lang={lang} />;
+        else if (section === "archive") content = <AsteroidArchive lang={lang} />;
         else if (!section) content = <DashboardPage {...asteroidProps} onOpenAsteroidPreview={openAsteroidInOrbitalPreview}
           onOpenFlybys={() => navigate("/asteroids/flybys")} />;
         break;
