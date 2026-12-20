@@ -10,6 +10,9 @@ import { inputClass, linkClass, PageTitle, panelClass, tr } from "./shared";
 
 import { topics } from './education-topics';
 import { EducationTopicCard } from "../components/education-topic-card";
+import { EducationSources } from "../components/education-sources";
+import { educationSources } from "./education-sources-data";
+import { SatelliteEducation } from "./satellite-education";
 import { SimulationLab } from "./simulation-lab";
 import { LabSlider } from "./simulation-controls";
 
@@ -23,7 +26,7 @@ const categoryDetails = {
 
 export function Education({ lang, section }: { lang: Language; section: string }) {
   const [params, setParams] = useSearchParams();
-  if (section === "lab") return <div className="space-y-8"><SimulationLab lang={lang} /><FlybyExercise lang={lang} /></div>;
+  if (section === "lab") return <div className="space-y-8"><SimulationLab lang={lang} /><FlybyExercise lang={lang} /><EducationSources lang={lang} {...educationSources(section,lang)}/></div>;
   if (!section) return <EducationCard lang={lang} />;
   const glossary = section === "glossary";
   const query = params.get("q") ?? "";
@@ -48,6 +51,8 @@ export function Education({ lang, section }: { lang: Language; section: string }
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{displayed.map(([category, en, pl, textEn, textPl, id]) => <EducationTopicCard key={id} lang={lang} id={id} label={glossary ? categoryDetails[category][lang] : undefined} title={tr(lang, en, pl)} description={tr(lang, textEn, textPl)} sourceLabel={tr(lang, "Reference", "Źródło")} source={category === "space-weather" ? "https://www.swpc.noaa.gov/phenomena" : category === "asteroids" ? "https://cneos.jpl.nasa.gov/" : "https://celestrak.org/columns/"} />)}</div>
     {!displayed.length && <p role="status">{tr(lang, "No terms match.", "Brak pasujących pojęć.")}</p>}
     {section === "orbits" && <Link className={linkClass} to="/education/lab">{tr(lang, "Open the simulation lab", "Otwórz laboratorium")}</Link>}
+    {section === "satellites" && <SatelliteEducation lang={lang}/>}
+    <EducationSources lang={lang} {...educationSources(section,lang)}/>
   </div>;
 }
 

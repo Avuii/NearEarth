@@ -26,7 +26,7 @@ async function waitForVite() {
   throw new Error("Could not start local Vite test server on port 5180");
 }
 
-test("responsive navigation, source errors, catalog search, watchlist, localization and pass rules", { timeout: 120000 }, async () => {
+test("responsive navigation, source errors, catalog search, watchlist, localization and pass rules", { timeout: 180000 }, async () => {
   const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "5180", "--strictPort"], {
     env: { ...process.env, VITE_API_URL: origin }, stdio: "ignore", windowsHide: true
   });
@@ -124,11 +124,13 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     await page.setViewportSize({ width: 1440, height: 900 });
     assert.ok(await page.locator("footer").evaluate(node => Math.abs(node.getBoundingClientRect().bottom - innerHeight) <= 1));
     await page.goto(origin + "/#/");
-    const orbitHeading = page.getByRole("heading", { name: "Orbital visualization" });
+    const orbitHeading = page.getByRole("heading", { name: /Orbital visualization/ });
     const monitoringHeading = page.getByRole("heading", { name: "Asteroid monitoring" });
     await orbitHeading.waitFor();
     await monitoringHeading.waitFor();
-    assert.ok((await orbitHeading.boundingBox()).y < (await monitoringHeading.boundingBox()).y);
+    assert.ok((await monitoringHeading.boundingBox()).y < (await orbitHeading.boundingBox()).y);
+    await page.getByRole("heading",{name:"Space timeline"}).waitFor();
+    await page.getByRole("heading",{name:"What can you observe?"}).waitFor();
     await page.setViewportSize({ width: 375, height: 812 });
 
     await page.goto(origin + "/#/satellites/catalog");
@@ -242,12 +244,43 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
       await darkCanvas.screenshot({ path: path.join(process.env.NEAREARTH_QA_DIR, "earth-orbit.png") });
       await page.setViewportSize({ width: 375, height: 812 });
     }
+    await page.goto(origin+"/#/satellites/tracker?group=stations&id=25544");
+    const explorer=page.locator(".satellite-explorer");
+    await explorer.locator('canvas[aria-label="Earth orbit visualization"]').waitFor();
+    await explorer.getByRole("button",{name:"Pause",exact:true}).click();
+    await explorer.getByRole("button",{name:"Follow object",exact:true}).click();
+    assert.equal(await explorer.getByRole("button",{name:"Stop following"}).getAttribute("aria-pressed"),"true");
+    await explorer.getByRole("button",{name:"Isolate",exact:true}).click();
+    await explorer.getByText(/Rendered markers 1 \/ /).waitFor();
+    await explorer.getByRole("button",{name:"Layers",exact:true}).click();
+    const atmosphere=explorer.getByRole("switch",{name:"Atmosphere",exact:true});
+    await atmosphere.click();assert.equal(await atmosphere.isChecked(),false);
+    await explorer.getByRole("button",{name:"Layers",exact:true}).click();
+    await explorer.getByRole("button",{name:"Fullscreen",exact:true}).click();
+    await page.waitForFunction(()=>document.fullscreenElement?.classList.contains("satellite-explorer"));
+    await explorer.getByRole("button",{name:"Exit fullscreen",exact:true}).click();
+    await page.waitForFunction(()=>!document.fullscreenElement);
+    assert.equal(await explorer.getByRole("button",{name:"Stop following"}).getAttribute("aria-pressed"),"true");
+    await explorer.getByRole("button",{name:"Split View",exact:true}).click();
+    await explorer.getByRole("img",{name:"Predicted and past ground track"}).waitFor();
+    await explorer.getByRole("button",{name:"Unwatch",exact:true}).click();
+    await explorer.getByRole("button",{name:"Watch",exact:true}).click();
+    assert.ok(await explorer.getByRole("button",{name:"Unwatch",exact:true}).isVisible());
+    await explorer.getByRole("button",{name:"Unwatch",exact:true}).click();
     await page.goto(origin + "/#/education/satellites");
     await page.getByRole("heading", { name: "Space debris" }).waitFor();
     const illustration = page.locator('[data-illustration-id="topic-debris"] svg');
     await illustration.scrollIntoViewIfNeeded();
-    assert.equal(await page.locator(".education-topic-card svg[role=img]").count(), 4);
+    assert.equal(await page.locator(".education-topic-card svg[role=img]").count(), 17);
     assert.equal(await illustration.getAttribute("role"), "img");
+    assert.equal(await page.locator(".education-schematic").count(),0);
+    await page.getByRole("heading",{name:"Satellite anatomy"}).waitFor();
+    await page.locator(".sat-hotspot").nth(1).locator("circle").click();
+    await page.getByRole("heading",{name:"Communication antennas",exact:true}).waitFor();
+    await page.getByRole("button",{name:"Navigation",exact:true}).click();
+    assert.equal(await page.locator('[data-illustration-id^="mission-"]').count(),2);
+    await page.getByRole("button",{name:"All",exact:true}).click();
+    await page.getByRole("heading",{name:"Official learning sources"}).waitFor();
     if (process.env.NEAREARTH_QA_DIR) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.evaluate(() => window.scrollTo(0, 0));

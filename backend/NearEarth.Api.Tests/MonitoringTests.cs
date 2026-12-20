@@ -103,6 +103,27 @@ public class MonitoringTests
     }
 
     [Fact]
+    public async Task ExplorerSearchesDesignatorsAndIncludesSceneMetadataOutsideThePage()
+    {
+        var second = Valid.Replace("25544", "25545", StringComparison.Ordinal).Replace("1998-067A", "1998-067B", StringComparison.Ordinal);
+        using var handler = new StubHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(request.RequestUri!.AbsolutePath.Contains("satcat")
+                ? "NORAD_CAT_ID,OBJECT_TYPE,OPS_STATUS_CODE,OWNER,LAUNCH_DATE\n25544,PAY,+,ISS,1998-11-20\n25545,DEB,,,"
+                : string.Join('\n', Header, Valid, second))
+        });
+        var catalog = new SatelliteCatalog(new ClientFactory(handler), new ManualClock(), new ConfigurationBuilder().Build(), NullLogger<SatelliteCatalog>.Instance);
+        var controller = new SatellitesController(catalog);
+        var result = Assert.IsType<OkObjectResult>(await controller.List(default, size: 1, sceneSize: 2, metadata: true));
+        var metadata = JsonSerializer.SerializeToElement(result.Value).GetProperty("metadata");
+        Assert.Equal("payload", metadata.GetProperty("25544").GetProperty("ObjectType").GetString());
+        Assert.Equal("debris", metadata.GetProperty("25545").GetProperty("ObjectType").GetString());
+        var search = Assert.IsType<OkObjectResult>(await controller.List(default, q: "1998-067B"));
+        Assert.Equal(25545, Assert.Single(JsonSerializer.SerializeToElement(search.Value).GetProperty("items").EnumerateArray()).GetProperty("NoradId").GetInt32());
+        Assert.Equal(25545, Assert.Single((await catalog.SearchLoadedGroupsAsync("1998-067B", default)).Items).NoradId);
+    }
+
+    [Fact]
     public void GpValidatesCardsAndKeepsNewestEpoch()
     {
         var older = Valid.Replace("2026-11-28", "2026-11-27", StringComparison.Ordinal);

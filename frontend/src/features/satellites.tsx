@@ -37,7 +37,7 @@ function GroupSelect({ lang, value, onChange, debris = false }: {
   </select>;
 }
 
-export function SatelliteCatalog({ lang, view }: { lang: Language; view: "overview" | "catalog" | "tracker" | "debris" }) {
+export function SatelliteCatalog({ lang, view, watched, onWatch }: { lang: Language; view: "overview" | "catalog" | "tracker" | "debris"; watched?: WatchedSatellite[]; onWatch?: (item: WatchedSatellite) => void }) {
   const [params, setParams] = useSearchParams();
   const debris = view === "debris";
   const available = debris ? debrisGroups : groups;
@@ -140,7 +140,7 @@ export function SatelliteCatalog({ lang, view }: { lang: Language; view: "overvi
         </div>
       </details>}
       {debris && data.density && <OrbitDensity density={data.density} lang={lang} />}
-      {(view === "tracker" || debris) && <OrbitPreview lang={lang} objects={data.sceneItems ?? data.items} catalogTotal={data.total} />}
+      {(view === "tracker" || debris) && <OrbitPreview lang={lang} objects={data.sceneItems ?? data.items} catalogTotal={data.total} group={group} catalog={data} watched={watched} onWatch={onWatch} />}
       {data.items.length > 0 ? <Card className="overflow-x-auto bg-black/65">
         <table className="w-full whitespace-nowrap text-left text-sm">
           <thead className="bg-secondary/60 text-muted-foreground"><tr>
@@ -168,6 +168,16 @@ export function SatelliteCatalog({ lang, view }: { lang: Language; view: "overvi
         </Button>
       </div>
     </>}
+  </div>;
+}
+
+export function SatelliteExplorerPage({lang,watched,onWatch}: {lang:Language;watched:WatchedSatellite[];onWatch:(item:WatchedSatellite)=>void}) {
+  const [params]=useSearchParams();
+  const group=groups.find(item=>item[0]===params.get("group"))?.[0]??"active";
+  const id=Number(params.get("id"));
+  return <div className="space-y-4">
+    <PageTitle title={tr(lang,"Earth orbit tracker","Śledzenie orbit Ziemi")} description={tr(lang,"Explore CelesTrak orbital objects using SGP4 propagation.","Eksploruj obiekty orbitalne CelesTrak za pomocą propagacji SGP4.")}/>
+    <OrbitPreview lang={lang} objects={[]} catalogMode group={group} initialId={Number.isSafeInteger(id)&&id>0?id:undefined} initialQuery={params.get("q")??""} initialRegime={params.get("regime")??undefined} watched={watched} onWatch={onWatch}/>
   </div>;
 }
 
@@ -226,7 +236,7 @@ export function SatelliteDetail({ id, group, lang, watched, onWatch }: {
         <p className="break-words text-muted-foreground">TEME v · {Object.values(estimate.velocity).map(value => value.toFixed(4)).join(", ")} km/s</p>
       </div>}
     </Card>
-    <OrbitPreview lang={lang} objects={[object]} />
+    <OrbitPreview lang={lang} objects={[object]} group={sourceGroup} onWatch={onWatch} watched={watched?[{id,name:object.name,group:sourceGroup,updatedAt:object.epochUtc}]:[]} />
     <GroundTrackMap lang={lang} object={object} time={observedAt} />
     <div className="grid gap-4 xl:grid-cols-2">
       <Series title={tr(lang, "Modeled altitude profile (UTC)", "Modelowany profil wysokości (UTC)")} unit="km" rows={profile} value="altitude" />
@@ -246,8 +256,8 @@ export function PassPlanner({ lang }: { lang: Language }) {
   const [group, setGroup] = useState(params.get("group") ?? (id === "25544" ? "stations" : "active"));
   const [groupSample, setGroupSample] = useState(false);
   const [sampleSize, setSampleSize] = useState("12");
-  const [lat, setLat] = useState("52.2297");
-  const [lon, setLon] = useState("21.0122");
+  const [lat, setLat] = useState(params.get("lat") ?? "52.2297");
+  const [lon, setLon] = useState(params.get("lon") ?? "21.0122");
   const [min, setMin] = useState("10");
   const [from, setFrom] = useState(() => utcInput(Date.now()));
   const [to, setTo] = useState(() => utcInput(Date.now() + dayMs));

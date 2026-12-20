@@ -26,3 +26,14 @@ test("all bilingual education cards have unique registered illustrations", () =>
   assert.deepEqual([...keys].sort(), [...ids].sort());
   assert.equal(new Set(entries.map(entry => entry.initializer.getText(file))).size, entries.length);
 });
+
+test("each educational mission has an individual SVG composition", () => {
+  const ids = [...read("features/satellite-education-data.ts").matchAll(/\{id:"([^"]+)",name:/g)].map(match=>match[1]);
+  const file=ts.createSourceFile("satellite-mission-illustrations.tsx",read("features/satellite-mission-illustrations.tsx"),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+  const declaration=file.statements.filter(ts.isVariableStatement).flatMap(statement=>[...statement.declarationList.declarations]).find(item=>item.name.getText(file)==="missionArt");
+  assert.ok(declaration && ts.isObjectLiteralExpression(declaration.initializer));
+  const entries=declaration.initializer.properties;
+  assert.equal(ids.length,13);
+  assert.deepEqual(entries.map(entry=>entry.name.getText(file)).sort(),ids.sort());
+  assert.equal(new Set(entries.map(entry=>entry.initializer.getText(file))).size,13);
+});

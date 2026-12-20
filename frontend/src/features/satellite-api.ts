@@ -2,7 +2,7 @@ import type { Elements } from './orbits';
 import { monitoringApi, type Snapshot, type Source } from './shared';
 
 export type WatchedSatellite = { id: number; name: string; group: string; updatedAt: string; note?: string };
-type Metadata = { objectType: string; operationalStatus: string | null; ownerCode: string | null; launchDate: string | null };
+export type Metadata = { objectType: string; operationalStatus: string | null; ownerCode: string | null; launchDate: string | null };
 export interface Catalog extends Source {
   total: number; page: number; size: number; items: Elements[]; distribution: Record<string, number>;
   inclination: Record<string, number>; altitude: Record<string, number>;

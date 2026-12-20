@@ -48,4 +48,5 @@ export const orbitPresets = [
   { id: "geo", name: "GEO", parameters: { perigee: Math.round(Math.cbrt(earthMu * (siderealDaySeconds / tau) ** 2) - earthRadius), eccentricity: 0, inclination: 0 } },
   { id: "polar", name: "Polar", parameters: { perigee: 800, eccentricity: 0, inclination: 90 } },
   { id: "heo", name: "HEO", parameters: { perigee: 500, eccentricity: 0.7, inclination: 63.4 } },
+  { id: "sso", name: "SSO", parameters: { perigee: 705, eccentricity: 0, inclination: 98.2 } },
 ] as const;

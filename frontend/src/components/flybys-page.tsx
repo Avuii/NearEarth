@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   Filter,
@@ -36,6 +37,8 @@ export function FlybysPage({
   onOpenAsteroid,
 }: FlybysPageProps) {
   const t = translations[lang];
+  const [params] = useSearchParams();
+  const selectedDay = params.get("date");
 
   const [dashboardData, setDashboardData] = useState<DashboardResponse | null>(
     null
@@ -50,7 +53,7 @@ export function FlybysPage({
       setIsLoading(true);
       setError(null);
 
-      const data = await getDashboardData();
+      const data = selectedDay && /^\d{4}-\d{2}-\d{2}$/.test(selectedDay) ? await getDashboardData(selectedDay,selectedDay) : await getDashboardData();
       setDashboardData(data);
     } catch {
       setError("Could not load NASA NeoWs data.");
@@ -61,7 +64,7 @@ export function FlybysPage({
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [selectedDay]);
 
   const objects = dashboardData?.objects ?? [];
 

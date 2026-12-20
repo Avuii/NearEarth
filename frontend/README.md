@@ -46,4 +46,6 @@ See [monitoring architecture, source configuration, and API references](../docs/
 
 ## Education illustrations
 
-The education cards use unique inline SVG compositions in src/features/education-illustrations.tsx with reusable symbols, bilingual accessible titles and schematic labels. Animations play only while a visible card is hovered or focused and respect reduced-motion preferences. Registry coverage is tested with npm test.
+The education cards use unique inline SVG compositions in src/features/education-illustrations.tsx with reusable symbols and bilingual accessible schematic titles. Animations play while a visible card is hovered or focused and respect reduced-motion preferences. The satellite education section adds 13 mission illustrations, an interactive spacecraft anatomy diagram, an animated synchronous lunar orbit, orbit comparison and official educational source lists. The lunar motion also has explicit play/pause controls. Registry coverage is tested with npm test.
+
+The Satellite Orbital Explorer supports direct scene selection, search of the source catalog beyond the scene sample, watched-object selection, object-type and regime filters, fullscreen and ground-track modes, synchronized time controls and SGP4 telemetry. The overview includes source status, daily flybys, orbit distribution, ISS preview, observation planning and real NOAA trends.

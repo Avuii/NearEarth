@@ -26,7 +26,8 @@ export function SatelliteWatchlist({ lang, items, onRemove, onNote }: {
     <ul className="divide-y divide-border">{rows.map(item => <li key={item.id} className="space-y-2 py-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><Link className={linkClass} to={satelliteLink(item.id, item.group)}>{item.name}</Link>
-          <p className="text-xs text-muted-foreground">NORAD {item.id} · {formatUtc(item.updatedAt)}</p></div>
+          <p className="text-xs text-muted-foreground">NORAD {item.id} · {formatUtc(item.updatedAt)}</p>
+          <Link className={linkClass+" text-xs"} to={"/satellites/tracker?"+new URLSearchParams({id:String(item.id),group:item.group})}>{tr(lang,"Open in orbital explorer","Otwórz w eksploratorze orbit")}</Link></div>
         <Button size="sm" variant="outline" onClick={() => onRemove(item)}>{tr(lang, "Remove", "Usuń")}</Button>
       </div>
       {item.note && <p className="break-words text-sm text-muted-foreground">{item.note}</p>}

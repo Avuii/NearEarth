@@ -59,6 +59,7 @@ public sealed class SatellitesController(SatelliteCatalog catalog) : ControllerB
             (objectType is null || (metadataSource?.Data?.GetValueOrDefault(item.NoradId)?.ObjectType ?? "unknown") == objectType) &&
             (includedLayers is null || includedLayers.Contains(metadataSource?.Data?.GetValueOrDefault(item.NoradId)?.Layer ?? "unknown")) &&
             (item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+             (item.Designator?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
              item.NoradId.ToString(System.Globalization.CultureInfo.InvariantCulture).StartsWith(query, StringComparison.Ordinal)));
         rows = sort switch
         {
@@ -80,7 +81,8 @@ public sealed class SatellitesController(SatelliteCatalog catalog) : ControllerB
         for (var i = 0; i < density.Length; i++) density[i] = new int[9];
         foreach (var item in filtered)
             density[AltitudeBand(item.PerigeeKm)][InclinationBand(item.Inclination)]++;
-        var details = metadataSource?.Data is { } records ? items.Where(item => records.ContainsKey(item.NoradId))
+        var metadataItems = sceneItems is null ? items : items.Concat(sceneItems).DistinctBy(item => item.NoradId);
+        var details = metadataSource?.Data is { } records ? metadataItems.Where(item => records.ContainsKey(item.NoradId))
             .ToDictionary(item => item.NoradId, item => records[item.NoradId]) : null;
         return Ok(new
         {

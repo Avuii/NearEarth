@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   BookOpen,
   Database,
-  ExternalLink,
   Gauge,
   Globe2,
   Info,
@@ -23,6 +22,7 @@ import type { Language } from "../lib/i18n";
 import { Badge } from "./ui/badge";
 import { Card } from "./ui/card";
 import { EducationTopicCard } from "./education-topic-card";
+import { EducationSources } from "./education-sources";
 import type { IllustrationId } from "../features/education-illustrations";
 
 interface EducationCardProps {
@@ -1327,43 +1327,7 @@ export function EducationCard({ lang }: EducationCardProps) {
         )}
       </Card>
 
-      <Card className="overflow-hidden border-white/10 bg-black/70 p-6 backdrop-blur-xl">
-        <div className="mb-5">
-          <Badge variant="secondary" className="mb-3">
-            <ExternalLink className="h-3.5 w-3.5" />
-            NASA / JPL
-          </Badge>
-
-          <h3 className="text-xl font-semibold tracking-tight text-foreground">
-            {c.sourcesTitle}
-          </h3>
-
-          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            {c.sourcesText}
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {c.sourceLinks.map((source) => (
-            <a
-              key={source.url}
-              href={source.url}
-              target="_blank"
-              rel="noreferrer"
-              className="group rounded-2xl border border-white/10 bg-white/[0.035] p-4 transition duration-200 hover:-translate-y-0.5 hover:border-cyan-300/25 hover:bg-white/[0.055]"
-            >
-              <div className="mb-2 flex items-center justify-between gap-3">
-                <p className="font-medium text-foreground">{source.title}</p>
-                <ExternalLink className="h-4 w-4 text-muted-foreground transition group-hover:text-cyan-300" />
-              </div>
-
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                {source.text}
-              </p>
-            </a>
-          ))}
-        </div>
-      </Card>
+      <EducationSources lang={lang} badge="NASA / JPL" title={c.sourcesTitle} description={c.sourcesText} sources={c.sourceLinks} />
     </div>
   );
 }

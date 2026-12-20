@@ -27,6 +27,7 @@ const WatchlistPage = lazy(() => import("./components/watchlist-page").then(m =>
 const AlertsPage = lazy(() => import("./components/alerts-page").then(m => ({ default: m.AlertsPage })));
 const AsteroidDetailsCard = lazy(() => import("./components/asteroid-details-card").then(m => ({ default: m.AsteroidDetailsCard })));
 const SatelliteCatalog = lazy(() => import("./features/satellites").then(m => ({ default: m.SatelliteCatalog })));
+const SatelliteExplorerPage = lazy(() => import("./features/satellites").then(m => ({ default: m.SatelliteExplorerPage })));
 const SatelliteDetail = lazy(() => import("./features/satellites").then(m => ({ default: m.SatelliteDetail })));
 const PassPlanner = lazy(() => import("./features/satellites").then(m => ({ default: m.PassPlanner })));
 const Conjunctions = lazy(() => import("./features/satellites").then(m => ({ default: m.Conjunctions })));
@@ -96,7 +97,7 @@ export default function App() {
   if (validModule && location.pathname.split("/").filter(Boolean).length <= (section === "object" ? 3 : 2))
     switch (module) {
       case "":
-        if (!section) content = <MissionOverview lang={lang} watched={watchlistIds.length + satellites.length} />;
+        if (!section) content = <MissionOverview lang={lang} watchedAsteroids={watchlistIds} watchedSatellites={satellites} />;
         break;
       case "asteroids":
         if (section === "close-approaches") {
@@ -123,8 +124,9 @@ export default function App() {
             lang={lang} watched={satellites.some(item => item.id === norad)} onWatch={toggleSatellite} />;
         } else if (section === "passes") content = <PassPlanner lang={lang} key={location.search} />;
         else if (section === "conjunctions") content = <Conjunctions lang={lang} />;
-        else if (section === "catalog" || section === "tracker" || section === "debris")
-          content = <SatelliteCatalog key={section} lang={lang} view={section} />;
+        else if (section === "tracker") content = <SatelliteExplorerPage key={location.search} lang={lang} watched={satellites} onWatch={toggleSatellite}/>;
+        else if (section === "catalog" || section === "debris")
+          content = <SatelliteCatalog key={section} lang={lang} view={section} watched={satellites} onWatch={toggleSatellite} />;
         else if (!section) content = <SatelliteCatalog key="overview" lang={lang} view="overview" />;
         break;
       case "space-weather":

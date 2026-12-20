@@ -67,6 +67,7 @@ public sealed class SatelliteCatalog(IHttpClientFactory clients, TimeProvider cl
         var matches = available
             .SelectMany(group => group.Snapshot!.Data!.Select(item => (group.Group, group.Snapshot.Status, Item: item)))
             .Where(row => row.Item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                (row.Item.Designator?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
                 row.Item.NoradId.ToString(CultureInfo.InvariantCulture).StartsWith(query, StringComparison.Ordinal))
             .GroupBy(row => row.Item.NoradId)
             .Select(group => group.OrderBy(row => row.Status != "available").ThenByDescending(row => row.Item.EpochUtc).First())

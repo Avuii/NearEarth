@@ -33,7 +33,6 @@ export function IllustrationFrame({ id, label, lang, children }: { id: string; l
       </g>
       <Prefix.Provider value={prefix}><IllustrationLanguage.Provider value={lang}>{children}</IllustrationLanguage.Provider></Prefix.Provider>
     </svg>
-    <span className="education-schematic">{lang === "pl" ? "Schemat" : "Schematic"}</span>
   </div>;
 }
 

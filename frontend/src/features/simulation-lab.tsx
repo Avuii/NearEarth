@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowUpToLine, Axis3D, CircleGauge, Clock, Gauge, Maximize, Minimize,
   Orbit, Pause, Play, RotateCcw, SkipBack, Target } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { Language } from "../lib/i18n";
 import { Button } from "../components/ui/button";
 import { Series } from "./series";
@@ -14,8 +14,10 @@ const defaultLayers: OrbitLayers = { reference: true, rotation: true, grid: true
 const speeds = [0.25, 0.5, 1, 2, 5, 10, 100];
 
 export function SimulationLab({ lang }: { lang: Language }) {
-  const [parameters, setParameters] = useState<OrbitParameters>(defaultOrbit);
-  const [preset, setPreset] = useState("custom");
+  const [params] = useSearchParams();
+  const requestedPreset = orbitPresets.find(item=>item.id===params.get("preset"));
+  const [parameters, setParameters] = useState<OrbitParameters>(requestedPreset?.parameters ?? defaultOrbit);
+  const [preset, setPreset] = useState(requestedPreset?.id ?? "custom");
   const [elapsed, setElapsed] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -122,6 +124,7 @@ export function SimulationLab({ lang }: { lang: Language }) {
               {orbitPresets.map(item => <option key={item.id} value={item.id}>{item.id === "polar" ? tr(lang, "Polar orbit", "Orbita polarna") : item.name}</option>)}
             </select>
           </label>
+          {preset==="sso"&&<p className="text-xs text-amber-200">{tr(lang,"The two-body model does not include the nodal precession needed for Sun-synchronous motion.","Model dwóch ciał nie uwzględnia precesji węzła wymaganej dla orbity heliosynchronicznej.")}</p>}
           <LabSlider label={tr(lang, "Perigee", "Perygeum")} hint={tr(lang, "Minimum altitude above Earth's reference radius", "Minimalna wysokość nad referencyjnym promieniem Ziemi")}
             value={model.perigee} min={150} max={36000} step={1} format={n => number(n) + " km"} onChange={n => updateParameter("perigee", n)} />
           <LabSlider label={tr(lang, "Eccentricity", "Mimośród")} hint={tr(lang, "Zero is circular, larger values elongate the orbit", "Zero oznacza orbitę kołową, a większy mimośród wydłuża elipsę")}
