@@ -73,7 +73,7 @@ export interface AlertSubscription {
   checkIntervalMinutes: number;
 }
 
-export async function getDashboardData(startDate?: string, endDate?: string, forceRefresh = false) {
+export async function getDashboardData(startDate?: string, endDate?: string, forceRefresh = false, allowArchivedFallback = false) {
   const params = new URLSearchParams();
 
   if (startDate) {
@@ -87,6 +87,7 @@ export async function getDashboardData(startDate?: string, endDate?: string, for
   if (forceRefresh) {
     params.append("forceRefresh", "true");
   }
+  if(allowArchivedFallback)params.append("allowArchivedFallback","true");
 
   const query = params.toString();
   const url = query

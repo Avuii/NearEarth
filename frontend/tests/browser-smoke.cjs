@@ -64,6 +64,7 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
           isPotentiallyHazardous: false }],
       } });
       if (url.pathname === "/api/satellites/25544") return route.fulfill({ json: { ...snapshot, data: iss } });
+      if (url.pathname === "/api/neos/2000433") return route.fulfill({json:{id:"2000433",name:"433 Eros",orbital_data:{semi_major_axis:"1.458",eccentricity:"0.223",inclination:"10.8",ascending_node_longitude:"304",perihelion_argument:"178",mean_anomaly:"120",epoch_osculation:"2461200.5",orbital_period:"643"}}});
       if (url.pathname === "/api/satellites/search") {
         return route.fulfill({ json: { groupsSearched: ["active", "stations"], items: [
           { noradId: 25544, name: "ISS (ZARYA)", group: "stations", regime: "LEO", status: "available" },
@@ -131,6 +132,15 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     assert.ok((await monitoringHeading.boundingBox()).y < (await orbitHeading.boundingBox()).y);
     await page.getByRole("heading",{name:"Space timeline"}).waitFor();
     await page.getByRole("heading",{name:"What can you observe?"}).waitFor();
+    const orbitCard=page.locator(".overview-card").filter({has:orbitHeading});
+    assert.equal(await orbitCard.getByRole("button",{name:"Asteroids",exact:true}).getAttribute("aria-pressed"),"true");
+    await orbitCard.getByLabel("Select asteroid").selectOption("2000433");
+    await orbitCard.getByRole("link",{name:"Open asteroid explorer"}).waitFor();
+    assert.match(await orbitCard.getByRole("link",{name:"Open asteroid explorer"}).getAttribute("href"),/focus=2000433/);
+    await orbitCard.getByRole("button",{name:"Satellites",exact:true}).click();
+    await orbitCard.locator('canvas[aria-label="Earth orbit visualization"]').waitFor();
+    await orbitCard.getByRole("button",{name:"Asteroids",exact:true}).click();
+    await orbitCard.getByLabel("Select asteroid").waitFor();
     await page.setViewportSize({ width: 375, height: 812 });
 
     await page.goto(origin + "/#/satellites/catalog");
@@ -232,6 +242,7 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     await page.goto(origin + "/#/satellites/debris");
     await page.getByRole("heading", { name: "Orbital concentration map" }).waitFor();
     assert.equal(sceneSize, "2000");
+    await page.locator('canvas[aria-label="Earth orbit visualization"]').scrollIntoViewIfNeeded();
     await page.getByText("Rendered markers 240 / 240", { exact: false }).waitFor({ timeout: 15000 });
     await page.locator('canvas[aria-label="Earth orbit visualization"]').hover();
     await page.mouse.wheel(0, 2000);
@@ -251,6 +262,7 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     await explorer.getByRole("button",{name:"Follow object",exact:true}).click();
     assert.equal(await explorer.getByRole("button",{name:"Stop following"}).getAttribute("aria-pressed"),"true");
     await explorer.getByRole("button",{name:"Isolate",exact:true}).click();
+    await explorer.locator('canvas[aria-label="Earth orbit visualization"]').scrollIntoViewIfNeeded();
     await explorer.getByText(/Rendered markers 1 \/ /).waitFor();
     await explorer.getByRole("button",{name:"Layers",exact:true}).click();
     const atmosphere=explorer.getByRole("switch",{name:"Atmosphere",exact:true});

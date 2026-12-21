@@ -69,7 +69,7 @@ public class DashboardController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<IActionResult> GetDashboard([FromQuery] string? startDate, [FromQuery] string? endDate, [FromQuery] bool forceRefresh = false)
+    public async Task<IActionResult> GetDashboard([FromQuery] string? startDate, [FromQuery] string? endDate, [FromQuery] bool forceRefresh = false, [FromQuery] bool allowArchivedFallback = false)
     {
         var today = DateTime.UtcNow.Date;
 
@@ -117,7 +117,7 @@ public class DashboardController : ControllerBase
 
         try
         {
-            var result = await _dashboardService.GetDashboardAsync(startDate, endDate, forceRefresh);
+            var result = await _dashboardService.GetDashboardAsync(startDate, endDate, forceRefresh, allowArchivedFallback: allowArchivedFallback);
             return Ok(result);
         }
         catch (HttpRequestException ex)

@@ -6,6 +6,7 @@ public class DashboardResponse
     public string EndDate { get; set; } = "";
     public DateTime GeneratedAtUtc { get; set; }
     public DateTime LastSyncedAtUtc { get; set; }
+    public string Status { get; set; } = "available";
     public DashboardSummaryCard Summary { get; set; } = new();
     public DashboardNeoItem? ClosestObject { get; set; }
     public DashboardNeoItem? FastestObject { get; set; }

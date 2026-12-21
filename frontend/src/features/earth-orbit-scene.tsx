@@ -15,7 +15,7 @@ export type ObjectType = keyof typeof objectColors;
 export const objectType = (metadata?: Metadata): ObjectType =>
   metadata?.objectType === "payload" || metadata?.objectType === "rocket" || metadata?.objectType === "debris" ? metadata.objectType : "unknown";
 export type SceneLayers = { trajectory: boolean; track: boolean; labels: boolean; grid: boolean; equator: boolean; axis: boolean; atmosphere: boolean; sunlight: boolean; leo: boolean; meo: boolean; geo: boolean; velocity: boolean };
-export type CameraMode = "free" | "earth" | "object" | "follow" | "top" | "reset";
+export type CameraMode = "free" | "earth" | "object" | "follow" | "top" | "reset" | "zoom-in" | "zoom-out";
 export type OrbitEntry = { elements: Elements; orbit: ReturnType<typeof makeOrbit>; type: ObjectType };
 export type MarkerHit = { object: Elements; type: ObjectType; altitude: number; x: number; y: number };
 type Props = {
@@ -149,9 +149,12 @@ export function EarthOrbitScene(props: Props) {
     let desiredPosition: THREE.Vector3 | undefined;
     let desiredTarget: THREE.Vector3 | undefined;
     let lastPerformance = 0;
+    let visible=true;
+    const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;});
+    observer.observe(mount);
     const color = new THREE.Color();
     renderer.setAnimationLoop(() => {
-      if (!mount.clientWidth || !mount.clientHeight) return;
+      if (!visible || !mount.clientWidth || !mount.clientHeight) return;
       const now = current.current;
       const start = performance.now();
       const entriesChanged = now.entries !== previousEntries;
@@ -208,6 +211,11 @@ export function EarthOrbitScene(props: Props) {
         } else if (focusMode === "object" && highlight.visible) {
           desiredTarget = highlight.position.clone();
           desiredPosition = camera.position.clone().sub(controls.target).add(desiredTarget);
+        } else if(focusMode==="zoom-in"||focusMode==="zoom-out"){
+          const offset=camera.position.clone().sub(controls.target);
+          const distance=THREE.MathUtils.clamp(offset.length()*(focusMode==="zoom-in"?.8:1.25),controls.minDistance,controls.maxDistance);
+          desiredTarget=controls.target.clone();
+          desiredPosition=offset.normalize().multiplyScalar(distance).add(desiredTarget);
         }
       }
       if (focusMode === "follow" && highlight.visible) {
@@ -237,7 +245,7 @@ export function EarthOrbitScene(props: Props) {
       renderer.render(scene, camera);
     });
     return () => {
-      resize.disconnect(); renderer.setAnimationLoop(null);
+      resize.disconnect(); observer.disconnect(); renderer.setAnimationLoop(null);
       canvas.removeEventListener("pointerdown", onDown); canvas.removeEventListener("pointerup", onUp);
       canvas.removeEventListener("pointermove", onMove); canvas.removeEventListener("pointerleave", clearHover);
       controls.dispose();

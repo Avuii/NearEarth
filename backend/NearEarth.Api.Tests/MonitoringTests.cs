@@ -165,7 +165,7 @@ public class MonitoringTests
                   {"signature":{"version":"1.3"},"object":{"neo":true,"kind":"an","spkid":"20000433",
                    "des":"433","fullname":"433 Eros","pha":false,"orbit_class":{"name":"Amor"}},
                    "orbit":{"epoch":"2461200.5","elements":[{"name":"i","value":"10.8"},{"name":"e","value":"0.223"},
-                   {"name":"a","value":"1.46"}]}}
+                   {"name":"a","value":"1.46"},{"name":"om","value":"304"},{"name":"w","value":"178"},{"name":"ma","value":"120"},{"name":"per","value":"643"}]}}
                   """
                 : """{"code":"200","message":"specified NEO was not found"}""") };
         });
@@ -178,6 +178,10 @@ public class MonitoringTests
         Assert.Equal(2461200.5, eros.EpochJdTdb);
         Assert.Equal(10.8, eros.InclinationDeg);
         Assert.Equal(0.223, eros.Eccentricity);
+        Assert.Equal(304, eros.AscendingNodeDeg);
+        Assert.Equal(178, eros.PerihelionArgumentDeg);
+        Assert.Equal(120, eros.MeanAnomalyDeg);
+        Assert.Equal(643, eros.OrbitalPeriodDays);
         Assert.Empty((await lookup.FindAsync("Ceres", default))!.Data!);
         Assert.Empty((await lookup.FindAsync("Ceres", default))!.Data!);
         Assert.Equal(2, handler.Calls);

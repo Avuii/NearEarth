@@ -9,7 +9,7 @@ import { dayMs, makeOrbit, predictPasses, stateAt } from "./orbits";
 import { numeric, weather, type ScaleProduct } from "./space-weather";
 import { formatUtc, linkClass, parseUtc, SourceLine, tr, type Source } from "./shared";
 import { Series } from "./series";
-import { Earth, IllustrationFrame, OrbitPath, Rock, Sun as SunSymbol, Flow } from "./illustration-symbols";
+import { Earth, IllustrationFrame, OrbitPath, Rock, Satellite as SatelliteSymbol, Sun as SunSymbol, Flow } from "./illustration-symbols";
 import { EducationIllustration, type IllustrationId } from "./education-illustrations";
 import { orbitRegimeColors } from "./orbit-regime-colors";
 import { missions } from "./satellite-education-data";
@@ -17,6 +17,7 @@ import { MissionIllustration } from "./satellite-mission-illustrations";
 
 const SolarSystem = lazy(()=>import("../components/orbital-visualization").then(module=>({default:module.OrbitalVisualization})));
 const EarthPreview = lazy(()=>import("./dashboard-earth-preview").then(module=>({default:module.DashboardEarthPreview})));
+const emptyAsteroids: NonNullable<Awaited<ReturnType<typeof getDashboardData>>["objects"]>=[];
 type Row=Record<string,string|number|boolean|null>;
 type OverviewEvent={kind:"asteroid"|"satellite"|"weather";time:number;title:string;description:string;source:string;link:string;watched?:boolean};
 type Load<T>={data?:T;failed:boolean};
@@ -72,9 +73,11 @@ export function MissionOverview({lang,watchedAsteroids,watchedSatellites}:{lang:
   const [loc,setLoc]=useState("Warszawa");
   const [customLat,setCustomLat]=useState("52.2297"),[customLon,setCustomLon]=useState("21.0122");
   const [eventFilter,setEventFilter]=useState("all"),[eventDays,setEventDays]=useState(7);
+  const [selectedAsteroid,setSelectedAsteroid]=useState<string>();
+  const [selectedSatellite,setSelectedSatellite]=useState<number>();
   useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[]);
   const today=day(now),endDate=day(Date.parse(today)+6*dayMs);
-  const nasa=useOverviewSource(today,()=>getDashboardData(today,endDate),30*minute);
+  const nasa=useOverviewSource(today,()=>getDashboardData(today,endDate,false,true),30*minute);
   const catalog=useOverviewSource("catalog",()=>getCatalog("size=25&sort=epoch"),30*minute);
   const iss=useOverviewSource("iss",()=>getSatellite(25544),10*minute);
   const scales=useOverviewSource("scales",()=>weather<ScaleProduct>("scales"),5*minute);
@@ -115,13 +118,21 @@ export function MissionOverview({lang,watchedAsteroids,watchedSatellites}:{lang:
     const pass=snapshot&&locationValid?predictPasses(snapshot.data,latitude,longitude,10,timestampMinute,timestampMinute+dayMs)?.find(pass=>!pass.clipped):undefined;
     return {item,snapshot,position,pass};
   }),[watchedKey,iss.data,watchedData.data,timestampMinute,locationValid,latitude,longitude]);
+  const previewObjects=useMemo(()=>{
+    const data=new Map((catalog.data?.items??[]).slice(0,8).map(item=>[item.noradId,item]));
+    for(const row of watchedData.data??[])if(row.snapshot)data.set(row.item.id,row.snapshot.data);
+    if(iss.data){data.delete(25544);return [iss.data.data,...data.values()];}
+    return [...data.values()];
+  },[catalog.data,watchedData.data,iss.data]);
+  const previewGroups=useMemo(()=>({25544:"stations",...Object.fromEntries(watchedSatellites.map(item=>[item.id,item.group]))}),[watchedKey]);
+  const satelliteView=params.get("view")==="satellites"||params.get("view")==="earth";
   const events:OverviewEvent[]=[
     ...flybys.map(item=>({kind:"asteroid" as const,time:item.closeApproachEpochMs!,title:item.name,description:`${fmt(item.missDistanceLunar,2)} LD · NASA NeoWs`,source:"NASA NeoWs",link:astroLink(item.id),watched:watchedAsteroids.includes(item.id)})),
     ...passes.map(pass=>({kind:"satellite" as const,time:pass.rise,title:"ISS · "+loc,description:`${t("Modelled pass","Przelot modelowy")} · ${fmt(pass.elevation)}°`,source:"CelesTrak / SGP4",link:planLink,watched:watchedSatellites.some(item=>item.id===25544)})),
     ...watchedSatRows.filter(item=>item.item.id!==25544&&item.pass).map(row=>({kind:"satellite" as const,time:row.pass!.rise,title:row.item.name,description:t("Modelled pass","Przelot modelowy"),source:"CelesTrak / SGP4",link:satelliteLink(row.item.id,row.item.group),watched:true})),
     ...Object.entries(scales.data?.data??{}).filter(([key,value])=>key!=="0"&&Number(value.G?.Scale)>0).map(([,value])=>({kind:"weather" as const,time:parseUtc(value.DateStamp+"T00:00:00"),title:t("Geomagnetic forecast","Prognoza geomagnetyczna"),description:"G"+value.G.Scale+" · "+t("Daily forecast","Prognoza dobowa"),source:"NOAA SWPC",link:"/space-weather/geomagnetic",watched:false})),
   ].filter(event=>event.time>=timestampMinute&&event.time<=timestampMinute+eventDays*dayMs&&(eventFilter==="all"||eventFilter===event.kind||eventFilter==="watched"&&event.watched)).sort((a,b)=>a.time-b.time).slice(0,12);
-  const nasaSource=nasa.data?{sourceUrl:"https://api.nasa.gov/",status:"available" as const,retrievedAtUtc:nasa.data.lastSyncedAtUtc}:undefined;
+  const nasaSource=nasa.data?{sourceUrl:"https://api.nasa.gov/",status:nasa.data.status??"available" as const,retrievedAtUtc:nasa.data.lastSyncedAtUtc}:undefined;
   const regimeRows=Object.entries(catalog.data?.distribution??{}).sort((a,b)=>b[1]-a[1]);
   const latestAgeHours=catalog.data?.items[0]?(now-Date.parse(catalog.data.items[0].epochUtc))/3600000:undefined;
   const maxCount=Math.max(1,...days.map(item=>item.count));
@@ -131,7 +142,7 @@ export function MissionOverview({lang,watchedAsteroids,watchedSatellites}:{lang:
     <header className="overview-header"><div><h1 className="text-3xl font-semibold tracking-tight">{t("Space overview","Przegląd kosmosu")}</h1><p className="mt-1 text-sm text-muted-foreground">{t("Space situational awareness · near-Earth objects, satellites and space weather.","Monitoring przestrzeni kosmicznej · obiekty bliskie Ziemi, satelity i pogoda kosmiczna.")}</p></div><div className="space-y-2"><p className="flex items-center gap-2 font-mono text-sm text-cyan-200"><Clock className="size-4"/>{formatUtc(now)}</p><div className="flex flex-wrap gap-1"><SourceStatus name="NASA NeoWs" source={nasaSource} failed={nasa.failed} loading={!nasa.data} lang={lang}/><SourceStatus name="CelesTrak GP" source={catalog.data} failed={catalog.failed} loading={!catalog.data} lang={lang}/><SourceStatus name="NOAA SWPC" source={scales.data} failed={scales.failed} loading={!scales.data} lang={lang}/></div></div></header>
     <div className="grid gap-4 lg:grid-cols-3">
       <Card className="overview-card"><CardHeader title={t("Asteroid monitoring","Monitoring asteroid")} icon={Telescope} link="/asteroids"/>
-        <div className="overview-mini-art"><IllustrationFrame id="dashboard-asteroids" label={t("Asteroid trajectories","Trajektorie asteroid")} lang={lang}><Earth r={30}/><OrbitPath rx={82} ry={31} angle={-24}/><OrbitPath rx={88} ry={25} angle={20} stroke="#60a5fa" dash/><Rock x={176} y={31} r={13}/><Rock x={51} y={91} r={8}/></IllustrationFrame></div>
+        <div className="overview-mini-art"><IllustrationFrame id="dashboard-asteroids" label={t("Heliocentric asteroid trajectory","Trajektoria heliocentryczna asteroidy")} lang={lang}><SunSymbol x={92} y={67} r={16}/><OrbitPath x={92} rx={58} ry={38} angle={0}/><Earth x={150} y={67} r={12}/><OrbitPath x={129} rx={89} ry={27} angle={-25} stroke="#fbbf24" dash/><Rock x={191} y={29} r={10}/></IllustrationFrame></div>
         {nasa.data?<><div className="grid grid-cols-2 gap-2"><Metric label={t("Upcoming · 7 days","Nadchodzące · 7 dni")} value={flybys.length}/><Metric label="PHA" value={hazardous}/></div>
           <div className="overview-bars" aria-label={t("Flybys by UTC day","Przeloty według dnia UTC")}>{days.map(item=><Link key={item.date} to={"/asteroids/flybys?date="+item.date} aria-label={item.date+" · "+item.count}><strong>{item.count}</strong><i style={{height:Math.max(3,item.count/maxCount*60)+"px"}}/><span>{item.date.slice(5)}</span><span className="overview-bar-tooltip">{item.date} UTC · {item.count} {t("flybys","przelotów")}</span></Link>)}</div>
           <div className="overview-object-rows">{([["Next flyby","Najbliższy czasowo",flybys[0]],["Closest distance","Najmniejsza odległość",closest],["Largest estimated","Największa szacowana",largest]] as const).map(([en,pl,object])=><div key={en}><span>{t(en,pl)}</span>{object?<><Link className={linkClass} to={astroLink(object.id)}>{object.name}</Link><small>{object===largest?fmt(object.diameterAverageMeters,0)+" m":fmt(object.missDistanceLunar,2)+" LD · "+formatUtc(object.closeApproachEpochMs??0)}</small></>:<strong>—</strong>}</div>)}</div>
@@ -139,6 +150,7 @@ export function MissionOverview({lang,watchedAsteroids,watchedSatellites}:{lang:
         <Action to="/asteroids">{t("Explore asteroids","Eksploruj asteroidy")}</Action>
       </Card>
       <Card className="overview-card"><CardHeader title={t("Satellite monitoring","Monitoring satelitów")} icon={Satellite} link="/satellites"/>
+        <div className="overview-mini-art"><IllustrationFrame id="dashboard-satellites" label={t("Earth with orbital objects","Ziemia i obiekty orbitalne")} lang={lang}><Earth r={27}/><OrbitPath rx={80} ry={29} angle={-35}/><OrbitPath rx={62} ry={23} angle={36} stroke="#60a5fa"/><SatelliteSymbol x={181} y={37} s={.5}/><SatelliteSymbol x={61} y={91} s={.4}/></IllustrationFrame></div>
         {catalog.data?<><Metric label={t("Objects in CelesTrak active group","Obiekty w grupie active CelesTrak")} value={catalog.data.total.toLocaleString(lang)}/>
           <div className="overview-distribution">{regimeRows.map(([name,count])=><Link key={name} to={"/satellites/catalog?regime="+encodeURIComponent(name)} title={name+" · "+count} style={{width:catalog.data!.total?count/catalog.data!.total*100+"%":"0%",background:orbitRegimeColors[name]??orbitRegimeColors.Other}}/>)}</div>
           <div className="grid gap-1">{regimeRows.map(([name,count])=><Link className="overview-regime" key={name} to={"/satellites/catalog?regime="+encodeURIComponent(name)}><i style={{background:orbitRegimeColors[name]??orbitRegimeColors.Other}}/>{name}<span>{count.toLocaleString(lang)}</span><strong>{catalog.data?.total?fmt(count/catalog.data.total*100,1):"—"}%</strong></Link>)}</div>
@@ -157,9 +169,8 @@ export function MissionOverview({lang,watchedAsteroids,watchedSatellites}:{lang:
       </Card>
     </div>
     <div className="grid gap-4 xl:grid-cols-[1.4fr_1fr]">
-      <Card className="overview-card"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">{t("Orbital visualization","Wizualizacja orbit")} · {t("Earth Now","Ziemia teraz")}</h2><div className="explorer-tabs"><button type="button" aria-pressed={params.get("view")!=="solar"} onClick={()=>setParams({view:"earth"})}>{t("Earth orbit","Orbity Ziemi")}</button><button type="button" aria-pressed={params.get("view")==="solar"} onClick={()=>setParams({view:"solar"})}>{t("Solar System","Układ Słoneczny")}</button></div></div>
-        <Suspense fallback={<DataState lang={lang}/>}>{params.get("view")==="solar"?<SolarSystem lang={lang} apiAsteroids={nasa.data?.objects??[]}/>:<EarthPreview lang={lang} object={iss.data?.data} time={now}/>}</Suspense>
-        <p className="text-xs text-muted-foreground">{t("Earth illumination and modeled ISS position · SGP4 · UTC","Oświetlenie Ziemi i modelowa pozycja ISS · SGP4 · UTC")}</p><Action to="/satellites/tracker?id=25544&group=stations">{t("Open Satellite Orbital Explorer","Otwórz eksplorator orbit satelitów")}</Action>
+      <Card className="overview-card"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">{t("Orbital visualization","Wizualizacja orbit")}</h2><div className="explorer-tabs"><button type="button" aria-pressed={!satelliteView} onClick={()=>setParams({view:"asteroids"})}>{t("Asteroids","Asteroidy")}</button><button type="button" aria-pressed={satelliteView} onClick={()=>setParams({view:"satellites"})}>{t("Satellites","Satelity")}</button></div></div>
+        <Suspense fallback={<DataState lang={lang}/>}>{satelliteView?<EarthPreview lang={lang} objects={previewObjects} groups={previewGroups} time={now} initialSelectedId={selectedSatellite} onSelect={setSelectedSatellite}/>:<SolarSystem compact lang={lang} apiAsteroids={nasa.data?.objects??emptyAsteroids} watchedIds={watchedAsteroids} initialSelectedId={selectedAsteroid} onSelectAsteroid={setSelectedAsteroid}/>}</Suspense>
       </Card>
       <Card className="overview-card"><h2 className="flex gap-2 font-semibold"><CalendarDays className="size-5 text-cyan-300"/>{t("Space timeline","Oś wydarzeń kosmicznych")}</h2><div className="flex flex-wrap gap-2"><select className="lab-select" aria-label={t("Event type","Typ wydarzenia")} value={eventFilter} onChange={event=>setEventFilter(event.target.value)}>{[["all",t("All","Wszystkie")],["asteroid",t("Asteroids","Asteroidy")],["satellite",t("Satellites","Satelity")],["weather",t("Space weather","Pogoda kosmiczna")],["watched",t("Watched","Obserwowane")]].map(([id,label])=><option key={id} value={id}>{label}</option>)}</select><select className="lab-select" aria-label={t("Event range","Zakres wydarzeń")} value={eventDays} onChange={event=>setEventDays(Number(event.target.value))}>{[1,3,7].map(value=><option key={value} value={value}>{value} {t("days","dni")}</option>)}</select></div>
         <div className="overview-timeline">{events.length?events.map((event,index)=><Link key={event.title+event.time+index} to={event.link}><i className={"timeline-dot "+event.kind}/><div><time>{formatUtc(event.time)}</time><strong>{event.title}{event.watched&&" ★"}</strong><small>{event.description} · {event.source}</small></div><ArrowUpRight className="size-4"/></Link>):<p className="overview-empty">{t("No upcoming events in the available data.","Brak nadchodzących wydarzeń w dostępnych danych.")}</p>}</div>

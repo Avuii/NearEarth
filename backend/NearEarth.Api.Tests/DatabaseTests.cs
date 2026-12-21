@@ -1,4 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using System.Net;
+using Microsoft.Extensions.Caching.Memory;
+using NearEarth.Api.Options;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -13,6 +16,28 @@ namespace NearEarth.Api.Tests;
 public sealed class DatabaseTests : IDisposable
 {
     private readonly string directory = Path.Combine(Path.GetTempPath(), "NearEarth-db-tests-" + Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public async Task DashboardCanUseCoveredArchiveWhenLiveFeedFails()
+    {
+        var factory = CreateFactory();
+        await using (var db = factory.CreateDbContext()) await db.Database.MigrateAsync();
+        var archive = new AsteroidArchive(factory, NullLogger<AsteroidArchive>.Instance);
+        var synced = new DateTime(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
+        await archive.RecordAsync("2026-12-18", "2026-12-20", synced,
+            [new DashboardNeoItem { Id="123", Name="Example", CloseApproachDate="2026-12-19", OrbitingBody="Earth" }], default);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
+        var nasa = new NasaNeoWsService(new HttpClient(handler),cache,
+            Microsoft.Extensions.Options.Options.Create(new NasaOptions { BaseUrl="https://nasa.example", ApiKey="test" }));
+        var dashboard = new DashboardService(nasa,archive);
+        var result = await dashboard.GetDashboardAsync("2026-12-18", "2026-12-20", allowArchivedFallback:true);
+        Assert.Equal("stale",result.Status);
+        Assert.Equal(synced,result.LastSyncedAtUtc);
+        Assert.Equal("123",Assert.Single(result.Objects).Id);
+        await Assert.ThrowsAsync<HttpRequestException>(()=>dashboard.GetDashboardAsync("2026-12-18","2026-12-21",allowArchivedFallback:true));
+        await Assert.ThrowsAsync<HttpRequestException>(()=>dashboard.GetDashboardAsync("2026-12-18","2026-12-20"));
+    }
 
     [Fact]
     public async Task ArchiveMigratesAndRetainsLatestEncounterWithoutDuplicateSyncs()

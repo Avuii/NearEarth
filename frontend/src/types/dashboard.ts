@@ -37,6 +37,7 @@ export type DashboardResponse = {
   endDate: string;
   generatedAtUtc: string;
   lastSyncedAtUtc: string;
+  status?: "available" | "stale";
   summary: DashboardSummary;
   closestObject: DashboardNeoItem | null;
   fastestObject: DashboardNeoItem | null;

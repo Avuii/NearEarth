@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { Link } from "react-router-dom";
 import {
   Crosshair,
   List,
@@ -10,6 +10,7 @@ import {
   Plus,
   RotateCcw,
   X,
+  Orbit,
 } from "lucide-react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -17,6 +18,8 @@ import { neoObjects } from "../data/neo-data";
 import { Button } from "./ui/button";
 import type { DashboardNeoItem } from "../types/dashboard";
 import type { Language } from "../lib/i18n";
+import { readAsteroidElements, eccentricAnomaly, loadAsteroidOrbit, type AsteroidElements } from "../features/asteroid-orbit-data";
+import { tr } from "../features/shared";
 import sunTexture from "../assets/2k_sun.jpg";
 import sunFlareTexture from "../assets/glow.png";
 import mercuryTexture from "../assets/2k_mercury.jpg";
@@ -118,6 +121,7 @@ type AsteroidRecord = {
   longitudeDeg: number;
   initialAngle: number;
   details: () => string[];
+  elements?: AsteroidElements;
 };
 
 type NormalizedAsteroid = {
@@ -131,6 +135,8 @@ type NormalizedAsteroid = {
   eccentricity: number;
   inclinationDeg: number;
   longitudeDeg: number;
+  elements?: AsteroidElements;
+  real: boolean;
 };
 
 type AsteroidSource = DashboardNeoItem | any;
@@ -139,6 +145,10 @@ interface OrbitalVisualizationProps {
   apiAsteroids?: AsteroidSource[];
   focusId?: string | null;
   lang?: Language;
+  compact?: boolean;
+  watchedIds?: string[];
+  onSelectAsteroid?: (id:string)=>void;
+  initialSelectedId?: string;
 }
 
 const SIZE_MODE: SizeMode = "visible";
@@ -368,7 +378,8 @@ function orbitPosition(
   eccentricity: number,
   inclinationDeg: number,
   longitudeDeg: number,
-  angle: number
+  angle: number,
+  perihelion?: number
 ) {
   const a = sceneDistanceAU(orbitAU);
   const b = a * Math.sqrt(1 - eccentricity * eccentricity);
@@ -376,8 +387,14 @@ function orbitPosition(
   const z = b * Math.sin(angle);
 
   const vector = new THREE.Vector3(x, 0, z);
-  vector.applyAxisAngle(new THREE.Vector3(0, 1, 0), degToRad(longitudeDeg));
-  vector.applyAxisAngle(new THREE.Vector3(1, 0, 0), degToRad(inclinationDeg));
+  if(perihelion!==undefined){
+    vector.applyAxisAngle(new THREE.Vector3(0,1,0),-degToRad(perihelion));
+    vector.applyAxisAngle(new THREE.Vector3(1,0,0),-degToRad(inclinationDeg));
+    vector.applyAxisAngle(new THREE.Vector3(0,1,0),-degToRad(longitudeDeg));
+  }else{
+    vector.applyAxisAngle(new THREE.Vector3(0, 1, 0), degToRad(longitudeDeg));
+    vector.applyAxisAngle(new THREE.Vector3(1, 0, 0), degToRad(inclinationDeg));
+  }
 
   return vector;
 }
@@ -389,14 +406,15 @@ function createOrbitLine(
   longitudeDeg: number,
   color: string,
   opacity: number,
-  dashed = false
+  dashed = false,
+  perihelion?: number
 ) {
   const points: THREE.Vector3[] = [];
 
   for (let i = 0; i <= 256; i++) {
     const angle = (i / 256) * Math.PI * 2;
     points.push(
-      orbitPosition(orbitAU, eccentricity, inclinationDeg, longitudeDeg, angle)
+      orbitPosition(orbitAU, eccentricity, inclinationDeg, longitudeDeg, angle, perihelion)
     );
   }
 
@@ -615,19 +633,19 @@ function normalizeApiOrLocalAsteroid(item: AsteroidSource, index: number): Norma
     null;
 
   const velocityKms = getNumber(
+    item.velocityKilometersPerSecond,
     closeApproach?.relative_velocity?.kilometers_per_second,
     closeApproach?.relativeVelocity?.kilometersPerSecond,
-    item.velocityKilometersPerSecond,
     item.velocityKms,
-    12
+    0
   );
 
   const distanceLD = getNumber(
+    item.missDistanceLunar,
     closeApproach?.miss_distance?.lunar,
     closeApproach?.missDistance?.lunar,
-    item.missDistanceLunar,
     item.distanceLD,
-    8
+    0
   );
 
   const isPHA = Boolean(
@@ -671,6 +689,7 @@ function normalizeApiOrLocalAsteroid(item: AsteroidSource, index: number): Norma
     ((hashString(name + id) % 1000) / 1000) * 360
   );
 
+  const elements=readAsteroidElements(item);
   return {
     id,
     name,
@@ -682,6 +701,8 @@ function normalizeApiOrLocalAsteroid(item: AsteroidSource, index: number): Norma
     eccentricity,
     inclinationDeg,
     longitudeDeg,
+    elements,
+    real: !!elements,
   };
 }
 
@@ -689,13 +710,50 @@ export function OrbitalVisualization({
   apiAsteroids,
   focusId,
   lang = "en",
+  compact = false,
+  watchedIds = [],
+  onSelectAsteroid,
+  initialSelectedId,
 }: OrbitalVisualizationProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
+  const [detailRows,setDetailRows]=useState<Record<string,AsteroidSource>>({});
+  const [requestedId,setRequestedId]=useState<string|undefined>(initialSelectedId);
+  const [selectedId,setSelectedId]=useState<string|undefined>(focusId??initialSelectedId);
+  const watchKey=watchedIds.join(",");
+  const sourceIds=useMemo(()=>{
+    const ids=(apiAsteroids??[]).map(item=>String(item.id));
+    return [...new Set([...(focusId?[focusId]:[]),...(requestedId?[requestedId]:[]),...watchedIds.filter(id=>ids.includes(id)),...ids])].slice(0,8);
+  },[apiAsteroids,focusId,requestedId,watchKey]);
+  const requestKey=sourceIds.join(",");
+  useEffect(()=>{
+    if(!apiAsteroids)return;
+    let active=true;
+    void (async()=>{
+      const entries:Record<string,AsteroidSource>={};
+      for(const id of sourceIds){
+        if(!active)break;
+        if(!/^\d+$/.test(id)||readAsteroidElements(apiAsteroids.find(item=>String(item.id)===id)))continue;
+        try{
+          const item=await loadAsteroidOrbit(id,apiAsteroids.find(item=>String(item.id)===id)?.name);
+          if(item?.id!==undefined&&String(item.id)===id){
+            entries[id]=item;
+            if(active&&Object.keys(entries).length===1)setDetailRows(current=>({...current,[id]:item}));
+          }
+        }catch{}
+      }
+      if(active&&Object.keys(entries).length)setDetailRows(current=>({...current,...entries}));
+    })();
+    return()=>{active=false;};
+  },[requestKey,apiAsteroids]);
+  const sceneRows=useMemo(()=>apiAsteroids?.map(item=>({...item,...detailRows[String(item.id)]})),[apiAsteroids,detailRows]);
+  const requestObject=useCallback((id:string)=>{setSelectedId(id);setRequestedId(id);onSelectAsteroid?.(id);},[onSelectAsteroid]);
+  const openFullscreen=useCallback(()=>setIsFullscreen(true),[]);
+  const closeFullscreen=useCallback(()=>setIsFullscreen(false),[]);
   const readyForFocus = Boolean(focusId && apiAsteroids?.some(item => String(item.id) === focusId));
   const sceneNote = lang === "pl"
-    ? "Poglądowy widok Układu Słonecznego. Obiekty NeoWs bez elementów orbity korzystają z trajektorii ilustracyjnych."
-    : "Illustrative solar-system view. NeoWs feed objects without orbital elements use illustrative trajectories.";
+    ? "Poglądowy Układ Słoneczny, rozmiary powiększone. Przybliżone trajektorie asteroid z elementów NASA/JPL (model dwóch ciał). Brakujące orbity nie są rysowane."
+    : "Illustrative solar system, enhanced body sizes. Approximate asteroid trajectories use NASA/JPL elements (two-body model). Unavailable orbits are omitted.";
 
   useEffect(() => {
     if (!focusId || !readyForFocus) return;
@@ -735,43 +793,43 @@ export function OrbitalVisualization({
 
     document.body.style.overflow = "hidden";
     document.documentElement.style.overflow = "hidden";
+    const exit=(event:KeyboardEvent)=>{if(event.key==="Escape")setIsFullscreen(false);};
+    document.addEventListener("keydown",exit);
 
     return () => {
       document.body.style.overflow = previousBodyOverflow;
       document.documentElement.style.overflow = previousHtmlOverflow;
+      document.removeEventListener("keydown",exit);
     };
   }, [isFullscreen]);
 
   return (
-    <>
+    <div className={isFullscreen?"orbital-expanded":undefined}>
       <SolarSystemScene
-        fullscreen={false}
-        apiAsteroids={apiAsteroids}
-        onOpenFullscreen={() => setIsFullscreen(true)}
+        fullscreen={isFullscreen}
+        compact={compact}
+        lang={lang}
+        apiAsteroids={sceneRows}
+        watchedIds={watchedIds}
+        focusRequest={focusRequest}
+        onSelectAsteroid={requestObject}
+        initialSelectedId={initialSelectedId}
+        onOpenFullscreen={openFullscreen}
+        onCloseFullscreen={closeFullscreen}
       />
       {apiAsteroids && <p className="mt-2 text-xs text-muted-foreground">{sceneNote}</p>}
-
-      {isFullscreen &&
-        createPortal(
-          <div className="fixed inset-0 z-[9999] h-[100dvh] w-screen overflow-hidden bg-black">
-            <div className="relative h-full w-full overflow-hidden bg-black">
-              <SolarSystemScene
-                fullscreen
-                apiAsteroids={apiAsteroids}
-                focusRequest={focusRequest}
-                onCloseFullscreen={() => setIsFullscreen(false)}
-              />
-              {apiAsteroids && <p className="pointer-events-none absolute inset-x-3 bottom-2 text-center text-xs text-slate-300">{sceneNote}</p>}
-            </div>
-          </div>,
-          document.body
-        )}
-    </>
+      {compact&&<Link className="overview-action mt-2" to={"/asteroids"+(selectedId?"?focus="+encodeURIComponent(selectedId):"")}>{tr(lang,"Open asteroid explorer","Otwórz eksplorator asteroid")}</Link>}
+    </div>
   );
 }
 
 interface SolarSystemSceneProps {
   fullscreen: boolean;
+  compact: boolean;
+  lang: Language;
+  watchedIds: string[];
+  onSelectAsteroid:(id:string)=>void;
+  initialSelectedId?:string;
   apiAsteroids?: AsteroidSource[];
   focusRequest?: FocusRequest | null;
   onOpenFullscreen?: () => void;
@@ -780,6 +838,11 @@ interface SolarSystemSceneProps {
 
 function SolarSystemScene({
   fullscreen,
+  compact,
+  lang,
+  watchedIds,
+  onSelectAsteroid,
+  initialSelectedId,
   apiAsteroids,
   focusRequest,
   onOpenFullscreen,
@@ -804,6 +867,13 @@ function SolarSystemScene({
   const pointerDownRef = useRef<Point | null>(null);
   const lastZoomUpdateRef = useRef(0);
   const followTargetIdRef = useRef<string | null>(null);
+  const modeRef=useRef({fullscreen,compact,onSelectAsteroid,onOpenFullscreen});
+  modeRef.current={fullscreen,compact,onSelectAsteroid,onOpenFullscreen};
+  const orbitLinesRef=useRef<THREE.Line[]>([]);
+  const trajectoriesRef=useRef(true);
+  const [trajectories,setTrajectories]=useState(true);
+  const lastViewRef=useRef<{position:THREE.Vector3;target:THREE.Vector3}|null>(null);
+  const watchedKey=watchedIds.join(",");
 
   const [hoverData, setHoverData] = useState<HoverData | null>(null);
   const [selectedData, setSelectedData] = useState<HoverData | null>(null);
@@ -814,10 +884,8 @@ function SolarSystemScene({
 
   const normalizedAsteroids = useMemo(() => {
     const source = apiAsteroids ?? neoObjects;
-
-    return source
-      .slice(0, 28)
-      .map((item, index) => normalizeApiOrLocalAsteroid(item, index));
+    const items=source.map((item, index) => normalizeApiOrLocalAsteroid(item, index));
+    return [...new Map(items.map(item=>[item.id,item])).values()];
   }, [apiAsteroids]);
 
   const asteroidList = useMemo(() => {
@@ -838,7 +906,7 @@ function SolarSystemScene({
     }, 180);
 
     return () => window.clearTimeout(timer);
-  }, [fullscreen, focusRequest?.nonce]);
+  }, [fullscreen, focusRequest?.nonce, normalizedAsteroids]);
 
   useEffect(() => {
     const wrapper = wrapperRef.current;
@@ -846,6 +914,7 @@ function SolarSystemScene({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color("#000000");
+    const referenceTime=Date.now();
 
     const camera = new THREE.PerspectiveCamera(
       45,
@@ -854,7 +923,7 @@ function SolarSystemScene({
       1200
     );
 
-    camera.position.set(0, fullscreen ? 96 : 88, fullscreen ? 158 : 176);
+    camera.position.set(0, compact ? 22 : fullscreen ? 96 : 88, compact ? 40 : fullscreen ? 158 : 176);
     camera.lookAt(0, 0, 0);
     cameraRef.current = camera;
 
@@ -870,6 +939,7 @@ function SolarSystemScene({
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.25;
     renderer.setClearColor("#000000", 1);
+    renderer.domElement.setAttribute("aria-label","Asteroid orbital visualization");
     wrapper.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
@@ -880,6 +950,7 @@ function SolarSystemScene({
     controls.minDistance = 2.5;
     controls.maxDistance = 420;
     controls.target.set(0, 0, 0);
+    if(lastViewRef.current){camera.position.copy(lastViewRef.current.position);controls.target.copy(lastViewRef.current.target);controls.update();}
     controlsRef.current = controls;
 
     const textureLoader = new THREE.TextureLoader();
@@ -984,6 +1055,7 @@ function SolarSystemScene({
     const bodyRecords: BodyRecord[] = [];
     const moonRecords: MoonRecord[] = [];
     const interactive: THREE.Object3D[] = [];
+    const asteroidLines:THREE.Line[]=[];
 
     PLANETS.forEach((planet) => {
       const orbit = createOrbitLine(
@@ -992,10 +1064,11 @@ function SolarSystemScene({
         planet.inclinationDeg,
         planet.longitudeDeg,
         "#7dd3fc",
-        planet.orbitAU < 2 ? 0.18 : 0.1
+        compact?0.27:planet.orbitAU < 2 ? 0.18 : 0.1
       );
 
       scene.add(orbit);
+      asteroidLines.push(orbit);
 
       const radius = sceneRadiusKm(planet.radiusKm, 0.055);
       const planetGroup = new THREE.Group();
@@ -1141,8 +1214,8 @@ function SolarSystemScene({
 
     const asteroidRecords: AsteroidRecord[] = [];
 
-    normalizedAsteroids.forEach((asteroid) => {
-      const period = Math.pow(Math.max(asteroid.orbitAU, 0.4), 1.5) * 365.25;
+    normalizedAsteroids.filter(asteroid=>!apiAsteroids||asteroid.real).slice(0,28).forEach((asteroid) => {
+      const period = asteroid.elements?.period??Math.pow(Math.max(asteroid.orbitAU, 0.4), 1.5) * 365.25;
       const initialAngle =
         ((hashString(asteroid.id + asteroid.name) % 1000) / 1000) * Math.PI * 2;
 
@@ -1151,22 +1224,24 @@ function SolarSystemScene({
         asteroid.eccentricity,
         asteroid.inclinationDeg,
         asteroid.longitudeDeg,
-        asteroid.isPHA ? "#fb7185" : "#22d3ee",
+        watchedIds.includes(asteroid.id) ? "#fde047" : asteroid.isPHA ? "#fb7185" : "#22d3ee",
         asteroid.isPHA ? 0.24 : 0.16,
-        true
+        true,
+        asteroid.elements?.perihelion
       );
 
       scene.add(orbit);
+      asteroidLines.push(orbit);
 
       const asteroidGroup = new THREE.Group();
       const geometry = new THREE.DodecahedronGeometry(
-        0.012 + Math.min(asteroid.diameterM / 1600, 1) * 0.02,
+        0.13 + Math.min(asteroid.diameterM / 1600, 1) * 0.18,
         0
       );
 
       const material = new THREE.MeshStandardMaterial({
         map: textures.asteroid,
-        color: asteroid.isPHA ? "#fb7185" : "#cbd5e1",
+        color: watchedIds.includes(asteroid.id)?"#fde047":asteroid.isPHA ? "#fb7185" : "#cbd5e1",
         roughness: 0.95,
         metalness: 0.01,
         emissive: asteroid.isPHA
@@ -1192,6 +1267,15 @@ function SolarSystemScene({
       };
 
       asteroidGroup.add(mesh);
+      if(asteroid.elements){
+        const elements=asteroid.elements;
+        const anomaly=eccentricAnomaly(degToRad(elements.meanAnomaly)+((referenceTime-elements.epoch)/86400000+simulationDaysRef.current)/elements.period*2*Math.PI,elements.e);
+        asteroidGroup.position.copy(orbitPosition(elements.a,elements.e,elements.i,elements.node,anomaly,elements.perihelion));
+      }
+      const asteroidLabel=createLabelSprite(asteroid.name);
+      asteroidLabel.position.set(0,.5,0);
+      asteroidLabel.scale.multiplyScalar(.5);
+      asteroidGroup.add(asteroidLabel);
       scene.add(asteroidGroup);
       interactive.push(mesh);
 
@@ -1206,6 +1290,7 @@ function SolarSystemScene({
         inclinationDeg: asteroid.inclinationDeg,
         longitudeDeg: asteroid.longitudeDeg,
         initialAngle,
+        elements: asteroid.elements,
         details: () => [
           `Estimated orbit: ${asteroid.orbitAU.toFixed(2)} AU`,
           `Close approach: ${asteroid.distanceLD.toFixed(2)} LD`,
@@ -1215,6 +1300,7 @@ function SolarSystemScene({
         ],
       });
     });
+    orbitLinesRef.current=asteroidLines;
 
     interactiveRef.current = interactive;
     bodyRecordsRef.current = bodyRecords;
@@ -1293,8 +1379,8 @@ function SolarSystemScene({
     }
 
     function handlePointerUp(event: PointerEvent) {
-      if (!fullscreen) {
-        onOpenFullscreen?.();
+      if (!modeRef.current.fullscreen && !modeRef.current.compact) {
+        modeRef.current.onOpenFullscreen?.();
         return;
       }
 
@@ -1331,8 +1417,13 @@ function SolarSystemScene({
     renderer.domElement.addEventListener("pointerup", handlePointerUp);
     renderer.domElement.addEventListener("pointerleave", handlePointerLeave);
     window.addEventListener("resize", resize);
+    const resizeObserver=new ResizeObserver(resize);resizeObserver.observe(wrapper);
+    let visible=true;
+    const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;previousTimeRef.current=0;});
+    observer.observe(wrapper);
 
     function animate(time: number) {
+      if(!visible){animationRef.current=requestAnimationFrame(animate);return;}
       if (!previousTimeRef.current) {
         previousTimeRef.current = time;
       }
@@ -1383,7 +1474,7 @@ function SolarSystemScene({
       });
 
       asteroidRecordsRef.current.forEach((asteroid) => {
-        const angle =
+        const angle = asteroid.elements ? eccentricAnomaly(degToRad(asteroid.elements.meanAnomaly)+((referenceTime-asteroid.elements.epoch)/86400000+simulationDays)/asteroid.elements.period*2*Math.PI,asteroid.elements.e) :
           asteroid.initialAngle +
           (simulationDays / asteroid.orbitalPeriodDays) * Math.PI * 2;
 
@@ -1392,13 +1483,15 @@ function SolarSystemScene({
           asteroid.eccentricity,
           asteroid.inclinationDeg,
           asteroid.longitudeDeg,
-          angle
+          angle,
+          asteroid.elements?.perihelion
         );
 
         asteroid.group.position.copy(position);
         asteroid.mesh.rotation.x += deltaSeconds * 0.24;
         asteroid.mesh.rotation.y += deltaSeconds * 0.18;
       });
+      orbitLinesRef.current.forEach(line=>line.visible=trajectoriesRef.current);
 
       moonRecordsRef.current.forEach((moon) => {
         moon.pivot.rotation.y +=
@@ -1466,14 +1559,36 @@ function SolarSystemScene({
       renderer.domElement.removeEventListener("pointerup", handlePointerUp);
       renderer.domElement.removeEventListener("pointerleave", handlePointerLeave);
       window.removeEventListener("resize", resize);
+      resizeObserver.disconnect();observer.disconnect();
+      lastViewRef.current={position:camera.position.clone(),target:controls.target.clone()};
       controls.dispose();
+      scene.traverse(object=>{
+        if(object instanceof THREE.Mesh||object instanceof THREE.Line||object instanceof THREE.Points)object.geometry.dispose();
+        if("material" in object){
+          const materials=Array.isArray(object.material)?object.material:[object.material];
+          for(const material of materials as THREE.Material[]){
+            if("map" in material&&material.map instanceof THREE.Texture)material.map.dispose();
+            material.dispose();
+          }
+        }
+      });
+      Object.values(textures).forEach(texture=>texture.dispose());
       renderer.dispose();
 
       if (renderer.domElement.parentElement === wrapper) {
         wrapper.removeChild(renderer.domElement);
       }
     };
-  }, [fullscreen, onOpenFullscreen, normalizedAsteroids]);
+  }, [normalizedAsteroids, watchedKey]);
+
+  useEffect(()=>{
+    const id=selectedData?.id??initialSelectedId;
+    if(!id)return;
+    const row=normalizedAsteroids.find(item=>item.id===id);
+    if(row?.real&&(!selectedData||selectedData.details.some(detail=>detail.includes("unavailable")||detail.includes("niedostępne")))){
+      focusBodyById(id);
+    }
+  },[normalizedAsteroids,initialSelectedId,selectedData?.id]);
 
   function togglePause() {
     pausedRef.current = !pausedRef.current;
@@ -1509,15 +1624,25 @@ function SolarSystemScene({
 
     if (!camera || !controls) return;
 
-    camera.position.set(0, fullscreen ? 96 : 88, fullscreen ? 158 : 176);
+    camera.position.set(0, compact ? 22 : fullscreen ? 96 : 88, compact ? 40 : fullscreen ? 158 : 176);
     controls.target.set(0, 0, 0);
     controls.update();
-    simulationDaysRef.current = 0;
-    setSelectedData(null);
+    if(!compact){simulationDaysRef.current = 0;setSelectedData(null);}
     setFollowMode(null);
   }
 
   function focusBodyById(id: string, follow = false) {
+    const asteroidInfo=normalizedAsteroids.find(item=>item.id===id);
+    if(asteroidInfo){
+      modeRef.current.onSelectAsteroid(id);
+      if(apiAsteroids&&!asteroidInfo.real){
+        setSelectedData({id,label:asteroidInfo.name,type:tr(lang,"NEO asteroid","Asteroida NEO"),details:[
+          tr(lang,"Orbital elements unavailable or loading.","Elementy orbitalne niedostępne lub w trakcie pobierania."),
+          `${tr(lang,"Close approach","Dystans przelotu")}: ${asteroidInfo.distanceLD>0?asteroidInfo.distanceLD.toFixed(2)+" LD":"—"}`,
+        ],x:0,y:0});
+        return;
+      }
+    }
     const camera = cameraRef.current;
     const controls = controlsRef.current;
 
@@ -1612,10 +1737,10 @@ function SolarSystemScene({
       className={
         fullscreen
           ? "relative h-full w-full overflow-hidden bg-black"
-          : "relative h-[420px] overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl md:h-[560px]"
+          : compact?"relative dashboard-asteroid-scene overflow-hidden rounded-xl border border-white/10 bg-black":"relative h-[420px] overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl md:h-[560px]"
       }
     >
-      <div className="pointer-events-none absolute left-5 top-5 z-10 rounded-2xl border border-white/10 bg-background/70 px-4 py-3 shadow-xl backdrop-blur-xl">
+      {!compact&&<div className="pointer-events-none absolute left-5 top-5 z-10 rounded-2xl border border-white/10 bg-background/70 px-4 py-3 shadow-xl backdrop-blur-xl">
         <p className="text-sm font-semibold text-foreground">
           3D Solar System Preview
         </p>
@@ -1624,9 +1749,9 @@ function SolarSystemScene({
             ? "Orbit controls • zoom • pan • click body for details"
             : "AU-based distances • asteroid belt • NASA NEO-ready"}
         </p>
-      </div>
+      </div>}
 
-      {!fullscreen && (
+      {!fullscreen && !compact && (
         <Button
           variant="outline"
           size="sm"
@@ -1637,8 +1762,19 @@ function SolarSystemScene({
           Full view
         </Button>
       )}
+      {compact&&<div className="absolute inset-x-2 top-2 z-20 flex flex-wrap items-center gap-1">
+        <button className="lab-view-button" title={tr(lang,isPaused?"Play":"Pause",isPaused?"Odtwórz":"Pauza")} aria-label={tr(lang,isPaused?"Play":"Pause",isPaused?"Odtwórz":"Pauza")} onClick={togglePause}>{isPaused?<Play className="size-4"/>:<Pause className="size-4"/>}</button>
+        <button className="lab-view-button" aria-label={tr(lang,"Zoom in","Przybliż")} title={tr(lang,"Zoom in","Przybliż")} onClick={()=>zoomCamera(.8)}><Plus className="size-4"/></button>
+        <button className="lab-view-button" aria-label={tr(lang,"Zoom out","Oddal")} title={tr(lang,"Zoom out","Oddal")} onClick={()=>zoomCamera(1.25)}><Minus className="size-4"/></button>
+        <button className="lab-view-button" aria-label={tr(lang,"Reset camera","Reset kamery")} title={tr(lang,"Reset camera","Reset kamery")} onClick={resetView}><RotateCcw className="size-4"/></button>
+        <button className="lab-view-button" aria-label={tr(lang,"Focus selected object","Wycentruj wybrany obiekt")} disabled={!selectedData} onClick={()=>selectedData&&focusBodyById(selectedData.id,true)}><Crosshair className="size-4"/></button>
+        <button className="lab-view-button" aria-label={tr(lang,"Trajectories","Trajektorie")} aria-pressed={trajectories} onClick={()=>{trajectoriesRef.current=!trajectoriesRef.current;setTrajectories(trajectoriesRef.current);}}><Orbit className="size-4"/></button>
+        <button className="lab-view-button" aria-label={fullscreen?tr(lang,"Exit fullscreen","Wyjdź z pełnego ekranu"):tr(lang,"Fullscreen","Pełny ekran")} onClick={fullscreen?onCloseFullscreen:onOpenFullscreen}>{fullscreen?<X className="size-4"/>:<Maximize2 className="size-4"/>}</button>
+        <select className="lab-select max-w-[190px]" aria-label={tr(lang,"Select asteroid","Wybierz asteroidę")} value={selectedData?.id??""} onChange={event=>focusBodyById(event.target.value)}><option value="" disabled>{tr(lang,"Select asteroid","Wybierz asteroidę")}</option>{asteroidList.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select>
+      </div>}
+      {compact&&apiAsteroids&&<span className="absolute bottom-3 left-3 z-10 rounded-md bg-black/60 px-2 py-1 text-[10px] text-slate-300">{tr(lang,"Asteroid orbits available","Dostępne orbity asteroid")} · {normalizedAsteroids.filter(item=>item.real).length} / {normalizedAsteroids.length}</span>}
 
-      {fullscreen && (
+      {fullscreen && !compact && (
         <div className="absolute right-5 top-5 z-10 flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
@@ -1756,7 +1892,7 @@ function SolarSystemScene({
         </div>
       )}
 
-      {fullscreen && (
+      {fullscreen && !compact && (
         <div className="absolute bottom-5 left-5 z-20 w-[360px] max-w-[calc(100vw-2.5rem)] rounded-2xl border border-white/10 bg-background/80 p-4 shadow-2xl backdrop-blur-xl">
           <div className="mb-3 flex items-center justify-between gap-3">
             <div>
@@ -1803,7 +1939,7 @@ function SolarSystemScene({
                 <div className="mt-2 grid grid-cols-3 gap-2 text-[11px] text-muted-foreground">
                   <div>
                     <span className="block text-cyan-300/80">Orbit</span>
-                    {asteroid.orbitAU.toFixed(2)} AU
+                    {apiAsteroids&&!asteroid.real?"—":asteroid.orbitAU.toFixed(2)+" AU"}
                   </div>
 
                   <div>
@@ -1822,7 +1958,7 @@ function SolarSystemScene({
         </div>
       )}
 
-      {fullscreen && selectedData && (
+      {(fullscreen||compact) && selectedData && (
         <div className="absolute bottom-3 right-3 z-20 w-[340px] max-w-[calc(100%-1.5rem)] rounded-2xl border border-white/10 bg-background/80 p-4 shadow-2xl backdrop-blur-xl sm:bottom-5 sm:right-5 sm:max-w-[calc(100%-2.5rem)]">
           <div className="mb-3 flex items-start justify-between gap-3">
             <div>
@@ -1870,7 +2006,7 @@ function SolarSystemScene({
             </Button>
           )}
 
-          <div className="space-y-2">
+          <div className="space-y-2 max-h-[20vh] overflow-y-auto">
             {selectedData.details.map((detail) => (
               <div
                 key={detail}
@@ -1880,10 +2016,11 @@ function SolarSystemScene({
               </div>
             ))}
           </div>
+          {normalizedAsteroids.some(item=>item.id===selectedData.id)&&<Link className="mt-2 inline-flex text-xs text-cyan-300" to={"/asteroids/object/"+encodeURIComponent(selectedData.id)}>{tr(lang,"Object details","Szczegóły obiektu")}</Link>}
         </div>
       )}
 
-      {!fullscreen && (
+      {!fullscreen && !compact && (
         <div className="pointer-events-none absolute bottom-5 right-5 z-10 rounded-2xl border border-white/10 bg-background/65 px-4 py-3 text-xs text-muted-foreground shadow-xl backdrop-blur-xl">
           <p>Asteroid belt: 2.2–3.3 AU</p>
           <p>NEO asteroids: {apiAsteroids ? "NASA NeoWs feed" : "demonstration data"}</p>

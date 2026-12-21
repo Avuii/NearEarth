@@ -71,7 +71,7 @@ export function DashboardPage({
         setIsRefreshing(true);
       }
 
-      const data = await getDashboardData(undefined, undefined, !initialLoad);
+      const data = await getDashboardData(undefined, undefined, !initialLoad,true);
       setDashboardData(data);
 
       try {
@@ -257,7 +257,8 @@ export function DashboardPage({
           </div>
         </div>
 
-        <OrbitalVisualization lang={lang} focusId={focusId} apiAsteroids={sceneObjects} />
+        {dashboardData.status==="stale"&&<p role="status" className="mb-3 rounded-lg border border-amber-400/25 bg-amber-400/5 p-3 text-sm text-amber-200">{lang==="pl"?"NASA NeoWs jest niedostępne. Użyto ostatnio zapisanych danych archiwalnych.":"NASA NeoWs is unavailable. Showing the last archived data."}</p>}
+        <OrbitalVisualization lang={lang} focusId={focusId} apiAsteroids={sceneObjects} watchedIds={watchlistIds} />
       </section>
 
       <section className="mb-8 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">

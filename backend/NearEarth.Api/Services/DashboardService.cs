@@ -18,9 +18,28 @@ public class DashboardService
         _archive = archive;
     }
 
-    public async Task<DashboardResponse> GetDashboardAsync(string startDate, string endDate, bool forceRefresh = false, CancellationToken cancellationToken = default)
+    public async Task<DashboardResponse> GetDashboardAsync(string startDate, string endDate, bool forceRefresh = false, CancellationToken cancellationToken = default, bool allowArchivedFallback = false)
     {
-        var feed = await _nasaNeoWsService.GetFeedDataAsync(startDate, endDate, forceRefresh, cancellationToken);
+        NasaFeedData feed;
+        try
+        {
+            feed = await _nasaNeoWsService.GetFeedDataAsync(startDate, endDate, forceRefresh, cancellationToken);
+        }
+        catch (HttpRequestException) when (allowArchivedFallback && _archive is not null)
+        {
+            var archived = await _archive.ReadAsync(startDate, endDate, cancellationToken);
+            var first = DateOnly.Parse(startDate, CultureInfo.InvariantCulture);
+            var last = DateOnly.Parse(endDate, CultureInfo.InvariantCulture);
+            var daysCovered = Enumerable.Range(0, last.DayNumber - first.DayNumber + 1)
+                .Select(offset => first.AddDays(offset).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+                .All(day => archived.SyncWindows.Any(window => string.CompareOrdinal(window.StartDate, day) <= 0 &&
+                    string.CompareOrdinal(window.EndDate, day) >= 0));
+            if (!daysCovered || archived.Items.Length != archived.Total || archived.SyncWindows.Length == 0) throw;
+            var timestamp = archived.SyncWindows.Max(window => window.RetrievedAtUtc);
+            var fallback = BuildDashboardResponse(startDate, endDate, archived.Items.Select(row => row.Object).ToList(), timestamp);
+            fallback.Status = "stale";
+            return fallback;
+        }
 
         var options = new JsonSerializerOptions
         {
@@ -60,6 +79,7 @@ public class DashboardService
 
         var allObjects = new List<DashboardNeoItem>();
         var lastSyncedAtUtc = DateTime.MinValue;
+        var stale = false;
 
         var currentStart = start;
 
@@ -78,6 +98,7 @@ public class DashboardService
             var chunk = await GetDashboardAsync(chunkStart, chunkEnd, forceRefresh, cancellationToken);
 
             allObjects.AddRange(chunk.Objects);
+            stale |= chunk.Status == "stale";
             if (chunk.LastSyncedAtUtc > lastSyncedAtUtc)
             {
                 lastSyncedAtUtc = chunk.LastSyncedAtUtc;
@@ -86,12 +107,14 @@ public class DashboardService
             currentStart = currentEnd.AddDays(1);
         }
 
-        return BuildDashboardResponse(
+        var result = BuildDashboardResponse(
             start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             allObjects,
             lastSyncedAtUtc
         );
+        if (stale) result.Status = "stale";
+        return result;
     }
 
     private DashboardResponse BuildDashboardResponse(string startDate, string endDate, List<DashboardNeoItem> objects, DateTime lastSyncedAtUtc)

@@ -8,7 +8,9 @@ namespace NearEarth.Api.Features;
 
 public sealed record AsteroidMatch(string Name, string Designation, string? SpkId, bool? PotentiallyHazardous,
     string? OrbitClass, double? EpochJdTdb, double? Eccentricity = null,
-    double? InclinationDeg = null, double? SemiMajorAxisAu = null);
+    double? InclinationDeg = null, double? SemiMajorAxisAu = null,
+    double? AscendingNodeDeg = null, double? PerihelionArgumentDeg = null, double? MeanAnomalyDeg = null,
+    double? OrbitalPeriodDays = null);
 
 public sealed record CloseApproach(string Designation, string Name, string OrbitId, double JulianDateTdb,
     string CalendarDateTdb, double DistanceAu, double MinimumDistanceAu, double MaximumDistanceAu,
@@ -165,7 +167,8 @@ public sealed class JplAsteroidSearch(IHttpClientFactory clients, TimeProvider c
             return [new(name, designation, id is { Length: > 0 and <= 12 } && id.All(char.IsAsciiDigit) ? id : null, pha,
                 ReadString(ReadProperty(item, "orbit_class"), "name"), epoch is > 0 ? epoch : null,
                 eccentricity is >= 0 ? eccentricity : null, inclination is >= 0 and <= 180 ? inclination : null,
-                semiMajorAxis is not 0 ? semiMajorAxis : null)];
+                semiMajorAxis is not 0 ? semiMajorAxis : null,
+                Element(orbit, "om"), Element(orbit, "w"), Element(orbit, "ma"), Element(orbit, "per"))];
         }
 
         var alternatives = ReadProperty(data, "list");
