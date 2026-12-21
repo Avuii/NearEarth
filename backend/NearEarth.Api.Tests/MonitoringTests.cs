@@ -124,6 +124,32 @@ public class MonitoringTests
     }
 
     [Fact]
+    public async Task MixedOverviewDeduplicatesGroupsAndSamplesAllAvailableClasses()
+    {
+        var payload = Valid;
+        var debris = Valid.Replace("25544", "25545", StringComparison.Ordinal);
+        var rocket = Valid.Replace("25544", "25546", StringComparison.Ordinal);
+        var unknown = Valid.Replace("25544", "25547", StringComparison.Ordinal);
+        using var handler = new StubHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(request.RequestUri!.AbsolutePath.Contains("satcat")
+                ? "NORAD_CAT_ID,OBJECT_TYPE,OPS_STATUS_CODE,OWNER,LAUNCH_DATE\n25544,PAY,+,ISS,1998-11-20\n25545,DEB,,,\n25546,R/B,,,"
+                : string.Join('\n', Header, payload, debris, rocket, unknown))
+        });
+        var catalog = new SatelliteCatalog(new ClientFactory(handler), new ManualClock(), new ConfigurationBuilder().Build(), NullLogger<SatelliteCatalog>.Instance);
+        var controller = new SatellitesController(catalog);
+        var result = Assert.IsType<OkObjectResult>(await controller.List(default, group: "overview", size: 1, sceneSize: 4, metadata: true));
+        var data = JsonSerializer.SerializeToElement(result.Value);
+        Assert.Equal(4, data.GetProperty("total").GetInt32());
+        Assert.Equal(4, data.GetProperty("sceneItems").GetArrayLength());
+        foreach (var type in new[] { "payload", "debris", "rocket", "unknown" })
+            Assert.Equal(1, data.GetProperty("classification").GetProperty(type).GetProperty("LEO").GetInt32());
+        var calls = handler.Calls;
+        Assert.IsType<OkObjectResult>(await controller.List(default, group: "overview", q: "25545", metadata: true));
+        Assert.Equal(calls, handler.Calls);
+    }
+
+    [Fact]
     public void GpValidatesCardsAndKeepsNewestEpoch()
     {
         var older = Valid.Replace("2026-11-28", "2026-11-27", StringComparison.Ordinal);
@@ -319,7 +345,7 @@ public class MonitoringTests
         {
             if (request.RequestUri!.AbsolutePath.Contains("FLR", StringComparison.Ordinal))
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
-                    """[{"flrID":"flare-1","classType":"M1","beginTime":"2026-11-29T15:00Z","internal":"raw"}]""") };
+                    """[{"flrID":"flare-1","classType":"M1","beginTime":"2026-11-29T15:00Z","endTime":"2026-11-29T15:20Z","sourceLocation":"N10W20","linkedEvents":[{"activityID":"CME-1"}],"internal":"raw"}]""") };
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("\"wrong-shape\"") };
         });
         var service = new SpaceWeather(new ClientFactory(handler), new ManualClock(),
@@ -330,9 +356,26 @@ public class MonitoringTests
         var item = Assert.Single(events.Data!);
         Assert.Equal("flare-1", item.GetProperty("flrID").GetString());
         Assert.False(item.TryGetProperty("internal", out _));
+        Assert.Equal("N10W20", item.GetProperty("sourceLocation").GetString());
+        Assert.Equal("CME-1", item.GetProperty("linkedEvents")[0].GetProperty("activityID").GetString());
+        Assert.Equal("2026-11-22", events.WindowStartUtc);
+        Assert.Equal("2026-11-29", events.WindowEndUtc);
         Assert.Equal("unavailable", scales.Status);
         await service.GetEventsAsync("flares", default);
         Assert.Equal(2, handler.Calls);
+    }
+
+    [Fact]
+    public async Task WeatherRetainsOneDayOfActiveSolarWindSamples()
+    {
+        var clock = new ManualClock();
+        var rows = Enumerable.Range(0, 1500).Select(index => new { time_tag = clock.Now.AddMinutes(-index).ToString("O"), active = true, overall_quality = 0, proton_speed = 420 + index });
+        using var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(rows)) });
+        var weather = new SpaceWeather(new ClientFactory(handler), clock, new ConfigurationBuilder().Build(), NullLogger<SpaceWeather>.Instance);
+        var snapshot = await weather.GetAsync("wind", default);
+        Assert.Equal(1440, snapshot.Data!.Value.GetArrayLength());
+        Assert.Equal(420, snapshot.Data.Value[0].GetProperty("proton_speed").GetInt32());
+        Assert.Equal(1859, snapshot.Data.Value[1439].GetProperty("proton_speed").GetInt32());
     }
 
     private sealed class ManualClock : TimeProvider

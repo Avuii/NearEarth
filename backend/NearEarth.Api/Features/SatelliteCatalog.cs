@@ -32,6 +32,11 @@ public sealed class SatelliteCatalog(IHttpClientFactory clients, TimeProvider cl
         ["active", "stations", "starlink", "gps-ops", "galileo", "glo-ops", "weather", "resource",
          "geo", "science", "other-comm", "geo-protected", "fengyun-1c-debris", "iridium-33-debris", "cosmos-2251-debris"];
 
+    private static readonly string[] OverviewGroups = ["active", "geo-protected", "fengyun-1c-debris", "iridium-33-debris", "cosmos-2251-debris"];
+    internal const string OverviewGroup = "overview";
+    internal static bool SupportsGroup(string group) => group == OverviewGroup || Groups.Contains(group);
+    private const string OverviewSource = "https://celestrak.org/NORAD/elements/";
+
     private readonly SourceCache<OrbitalElements[]> cache = new(clock, snapshots);
     private readonly SourceCache<Dictionary<int, CatalogMetadata>> metadataCache = new(clock, snapshots);
     private readonly SemaphoreSlim upstreamGate = new(1);
@@ -43,6 +48,7 @@ public sealed class SatelliteCatalog(IHttpClientFactory clients, TimeProvider cl
 
     public Task<SourceSnapshot<OrbitalElements[]>> GetAsync(string group, CancellationToken token)
     {
+        if (group == OverviewGroup) return GetOverviewAsync(token);
         var source = GpUrl(group);
         var interval = GpInterval;
         return cache.ReadAsync(source, interval, () => DownloadAsync(source, csv =>
@@ -50,6 +56,17 @@ public sealed class SatelliteCatalog(IHttpClientFactory clients, TimeProvider cl
             var rows = Parse(csv);
             return rows.Length > 0 ? rows : throw new FormatException("The GP product contains no valid elements.");
         }, interval), logger, token);
+    }
+
+    private async Task<SourceSnapshot<OrbitalElements[]>> GetOverviewAsync(CancellationToken token)
+    {
+        var snapshots = await Task.WhenAll(OverviewGroups.Select(group => GetAsync(group, token)));
+        var available = snapshots.Where(snapshot => snapshot.Data is not null).ToArray();
+        if (available.Length == 0) return new(OverviewSource, null, "unavailable", null);
+        var rows = available.SelectMany(snapshot => snapshot.Data!).GroupBy(item => item.NoradId)
+            .Select(items => items.OrderByDescending(item => item.EpochUtc).First()).OrderBy(item => item.NoradId).ToArray();
+        return new(OverviewSource, available.Min(snapshot => snapshot.RetrievedAtUtc),
+            snapshots.All(snapshot => snapshot.Status == "available") ? "available" : "stale", rows);
     }
 
     public async Task<SatelliteSearchResult> SearchLoadedGroupsAsync(string query, CancellationToken token)
@@ -85,9 +102,25 @@ public sealed class SatelliteCatalog(IHttpClientFactory clients, TimeProvider cl
 
     public Task<SourceSnapshot<Dictionary<int, CatalogMetadata>>> GetMetadataAsync(string group, CancellationToken token)
     {
+        if (group == OverviewGroup) return GetOverviewMetadataAsync(token);
         var source = $"https://celestrak.org/satcat/records.php?{SourceQuery(group)}&FORMAT=CSV";
         var interval = TimeSpan.FromHours(12);
         return metadataCache.ReadAsync(source, interval, () => DownloadAsync(source, ParseMetadata, interval), logger, token);
+    }
+
+    private async Task<SourceSnapshot<Dictionary<int, CatalogMetadata>>> GetOverviewMetadataAsync(CancellationToken token)
+    {
+        var groups = await Task.WhenAll(OverviewGroups.Select(async group =>
+            (Group: group, Snapshot: await cache.ReadCachedAsync(GpUrl(group), GpInterval, token))));
+        var snapshots = await Task.WhenAll(groups.Where(row => row.Snapshot?.Data is not null)
+            .Select(row => GetMetadataAsync(row.Group, token)));
+        var available = snapshots.Where(snapshot => snapshot.Data is not null).ToArray();
+        if (available.Length == 0) return new(OverviewSource, null, "unavailable", null);
+        var records = new Dictionary<int, CatalogMetadata>();
+        foreach (var snapshot in available)
+            foreach (var entry in snapshot.Data!) records.TryAdd(entry.Key, entry.Value);
+        return new(OverviewSource, available.Min(snapshot => snapshot.RetrievedAtUtc),
+            snapshots.Length == OverviewGroups.Length && snapshots.All(snapshot => snapshot.Status == "available") ? "available" : "stale", records);
     }
 
     private async Task<T> DownloadAsync<T>(string source, Func<string, T> parse, TimeSpan interval)

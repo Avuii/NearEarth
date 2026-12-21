@@ -15,9 +15,9 @@ export function objectTypeLabel(type: string, lang: Language) {
     : tr(lang, "Unclassified", "Niesklasyfikowany");
 }
 
-export function SatelliteDetailsPanel({ lang, object, metadata, source, metadataSource, group, state, time, following, isolated, trajectory,
+export function SatelliteDetailsPanel({ compact=false, lang, object, metadata, source, metadataSource, group, state, time, following, isolated, trajectory,
   watched, onWatch, onFollow, onFocus, onIsolate, onTrajectory, onMap, onClose }: {
-  lang: Language; object: Elements; metadata?: Metadata; source?: Source; metadataSource?: Source; group: string;
+  compact?: boolean; lang: Language; object: Elements; metadata?: Metadata; source?: Source; metadataSource?: Source; group: string;
   state: ReturnType<typeof stateAt>; time: number; following: boolean; isolated: boolean; trajectory: boolean;
   watched: boolean; onWatch?: (item: WatchedSatellite) => void; onFollow: () => void; onFocus: () => void; onIsolate: () => void;
   onTrajectory: () => void; onMap: () => void; onClose: () => void;
@@ -72,7 +72,7 @@ export function SatelliteDetailsPanel({ lang, object, metadata, source, metadata
       <div className="explorer-stat"><span>{t("Altitude", "Wysokość")}</span><strong>{fmt(state?.altitude,1," km")}</strong></div>
       <div className="explorer-stat"><span>{t("Speed", "Prędkość")}</span><strong>{fmt(state?.speed,3," km/s")}</strong></div>
     </div>
-    <nav className="explorer-tabs" aria-label={t("Object details", "Szczegóły obiektu")}>{tabs.map(([id,text])=><button key={id} type="button" aria-pressed={tab===id} onClick={()=>setTab(id)}>{text}</button>)}</nav>
+    {!compact&&<><nav className="explorer-tabs" aria-label={t("Object details", "Szczegóły obiektu")}>{tabs.map(([id,text])=><button key={id} type="button" aria-pressed={tab===id} onClick={()=>setTab(id)}>{text}</button>)}</nav>
     <dl className="explorer-data">{sections[tab].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     {tab==="orbit"&&<p className="text-xs text-muted-foreground">{t("Mean elements and derived approximate parameters.", "Elementy średnie oraz przybliżone parametry wyprowadzone z modelu.")}</p>}
     {(tab==="overview"||tab==="quality")&&<div className="space-y-1">
@@ -80,15 +80,16 @@ export function SatelliteDetailsPanel({ lang, object, metadata, source, metadata
       {metadataSource&&<SourceLine lang={lang} source={metadataSource} name="CelesTrak SATCAT"/>}
       {metadataSource?.status==="unavailable"&&<p className="text-xs text-amber-300">{t("SATCAT metadata unavailable.","Metadane SATCAT niedostępne.")}</p>}
     </div>}
+    </>}
     {(!state||age>3||epochAge>3||source?.status==="stale")&&<p className="rounded-lg border border-amber-400/25 bg-amber-400/5 p-2 text-xs text-amber-200" role="status">{!state?t("Position unavailable outside the ±7-day SGP4 window.", "Pozycja niedostępna poza oknem SGP4 ±7 dni."):t("Element age or propagation distance reduces prediction confidence.", "Wiek elementów lub odległość od epoki zmniejsza wiarygodność prognozy.")}</p>}
     <div className="grid grid-cols-2 gap-2">
       <Button size="sm" variant="outline" aria-pressed={following} onClick={onFollow}><Target className="size-4"/>{following?t("Stop following", "Zakończ śledzenie"):t("Follow object", "Śledź obiekt")}</Button>
       <Button size="sm" variant="outline" onClick={onFocus}><LocateFixed className="size-4"/>{t("Center", "Wycentruj")}</Button>
-      <Button size="sm" variant="outline" aria-pressed={trajectory} onClick={onTrajectory}><Orbit className="size-4"/>{t("Trajectory", "Trajektoria")}</Button>
+      {!compact&&<><Button size="sm" variant="outline" aria-pressed={trajectory} onClick={onTrajectory}><Orbit className="size-4"/>{t("Trajectory", "Trajektoria")}</Button>
       <Button size="sm" variant="outline" aria-pressed={isolated} onClick={onIsolate}><Eye className="size-4"/>{isolated?t("All objects","Wszystkie obiekty"):t("Isolate","Izoluj")}</Button>
-      <Button size="sm" variant="outline" onClick={onMap}>{t("Ground track","Ślad naziemny")}</Button>
+      <Button size="sm" variant="outline" onClick={onMap}>{t("Ground track","Ślad naziemny")}</Button></>}
       {onWatch&&<Button size="sm" variant="outline" aria-pressed={watched} onClick={()=>onWatch({id:object.noradId,name:object.name,group,updatedAt:new Date().toISOString()})}><Star className="size-4"/>{watched?t("Unwatch","Usuń z obserwowanych"):t("Watch","Obserwuj")}</Button>}
-      <Button size="sm" variant="outline" onClick={async()=>{try{await navigator.clipboard.writeText(String(object.noradId));setCopyStatus(t("Copied","Skopiowano"));}catch{setCopyStatus(t("Copy unavailable","Kopiowanie niedostępne"));}}}><Clipboard className="size-4"/>NORAD ID</Button>
+      {!compact&&<Button size="sm" variant="outline" onClick={async()=>{try{await navigator.clipboard.writeText(String(object.noradId));setCopyStatus(t("Copied","Skopiowano"));}catch{setCopyStatus(t("Copy unavailable","Kopiowanie niedostępne"));}}}><Clipboard className="size-4"/>NORAD ID</Button>}
       <Link to={satelliteLink(object.noradId,group)} className="lab-view-button justify-center">{t("Full details","Pełne szczegóły")}</Link>
     </div>
     {copyStatus&&<p role="status" className="text-xs text-cyan-300">{copyStatus}</p>}

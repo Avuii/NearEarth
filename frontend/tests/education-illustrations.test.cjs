@@ -13,7 +13,7 @@ test("all bilingual education cards have unique registered illustrations", () =>
   assert.equal(half, 58);
   assert.deepEqual(legacy.slice(0, half), legacy.slice(half));
   const ids = [...legacy.slice(0, half), ...topics];
-  assert.equal(ids.length, 74);
+  assert.equal(ids.length, 76);
   assert.equal(new Set(ids).size, ids.length);
   const file = ts.createSourceFile("education-illustrations.tsx", read("features/education-illustrations.tsx"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const declaration = file.statements.filter(ts.isVariableStatement)

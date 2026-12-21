@@ -1,5 +1,5 @@
 export const satelliteGroups = [
-  ["active", "Active satellites", "Aktywne satelity"], ["stations", "Space stations", "Stacje kosmiczne"],
+  ["active", "Active satellites", "Aktywne satelity"], ["overview", "Mixed orbital objects", "Różne obiekty orbitalne"], ["stations", "Space stations", "Stacje kosmiczne"],
   ["starlink", "Starlink", "Starlink"], ["gps-ops", "GPS", "GPS"], ["galileo", "Galileo", "Galileo"],
   ["glo-ops", "GLONASS", "GLONASS"], ["weather", "Weather", "Meteorologia"],
   ["resource", "Earth observation", "Obserwacja Ziemi"], ["geo", "Active geosynchronous", "Aktywne geosynchroniczne"],

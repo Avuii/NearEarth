@@ -73,6 +73,14 @@ export function sunDirection(time: number) {
   return { x: Math.cos(longitude), y: Math.cos(obliquity) * Math.sin(longitude), z: Math.sin(obliquity) * Math.sin(longitude) };
 }
 
+export function lookAnglesAt(orbit:ReturnType<typeof makeOrbit>,latitude:number,longitude:number,time:number) {
+  const state=stateAt(orbit,time);
+  if(!state)return null;
+  const observer={latitude:latitude*rad,longitude:longitude*rad,height:0};
+  const angles=ecfToLookAngles(observer,state.fixed);
+  return {state,elevation:angles.elevation/rad,azimuth:angles.azimuth/rad,range:angles.rangeSat};
+}
+
 export function predictPasses(elements: Elements, latitude: number, longitude: number, minimumElevation: number,
   start: number, end: number) {
   const orbit = makeOrbit(elements);
@@ -81,12 +89,7 @@ export function predictPasses(elements: Elements, latitude: number, longitude: n
       end - start > 3 * dayMs || Math.max(Math.abs(start - orbit.epoch), Math.abs(end - orbit.epoch)) > propagationWindow)
     return null;
   const observer = { latitude: latitude * rad, longitude: longitude * rad, height: 0 };
-  const look = (time: number) => {
-    const state = stateAt(orbit, time);
-    if (!state) return null;
-    const angles = ecfToLookAngles(observer, state.fixed);
-    return { state, elevation: angles.elevation / rad, azimuth: angles.azimuth / rad, range: angles.rangeSat };
-  };
+  const look = (time:number)=>lookAnglesAt(orbit,latitude,longitude,time);
   const isAbove = (time: number) => (look(time)?.elevation ?? -Infinity) >= minimumElevation;
   const boundary = (low: number, high: number, rising: boolean) => {
     while (high - low > 1000) {
@@ -117,6 +120,8 @@ export function predictPasses(elements: Elements, latitude: number, longitude: n
         const cos = Math.cos(observer.latitude) * (Math.cos(observer.longitude) * fixedSun.x +
           Math.sin(observer.longitude) * fixedSun.y) + Math.sin(observer.latitude) * fixedSun.z;
         passes.push({ rise, set, peak, elevation: maximum.elevation, azimuth: maximum.azimuth, range: maximum.range,
+          riseAzimuth:look(rise)?.azimuth??null, setAzimuth:look(set)?.azimuth??null,
+          sunlit, sunElevation:Math.asin(Math.max(-1,Math.min(1,cos)))/rad,
           visible: sunlit && cos < Math.sin(-6 * rad), clipped: rise === start || set === end });
       }
       rise = null;
@@ -136,40 +141,37 @@ function extremum(start: number, end: number, score: (time: number) => number) {
   return (start + end) / 2;
 }
 
-export function screenConjunction(first: Elements, second: Elements, start: number, end: number) {
-  const a = makeOrbit(first);
-  const b = makeOrbit(second);
-  if (first.noradId === second.noradId || !Number.isFinite(start + end) || end <= start || end - start > dayMs ||
-    [a, b].some(orbit => Math.max(Math.abs(start - orbit.epoch), Math.abs(end - orbit.epoch)) > propagationWindow))
-    return null;
-  function relative(time: number) {
-    const left = stateAt(a, time);
-    const right = stateAt(b, time);
-    if (!left || !right) return null;
-    return {
-      time, separation: Math.hypot(left.position.x - right.position.x, left.position.y - right.position.y,
-        left.position.z - right.position.z),
-      relativeSpeed: Math.hypot(left.velocity.x - right.velocity.x, left.velocity.y - right.velocity.y,
-        left.velocity.z - right.velocity.z),
-    };
-  }
-  const score = (time: number) => relative(time)?.separation ?? Infinity;
-  let best = relative(start);
-  const accept = (time: number) => {
-    const candidate = relative(time);
-    if (candidate && (!best || candidate.separation < best.separation)) best = candidate;
+export function relativeStateAt(a:ReturnType<typeof makeOrbit>,b:ReturnType<typeof makeOrbit>,time:number) {
+  const left=stateAt(a,time),right=stateAt(b,time);
+  if(!left||!right)return null;
+  return {time,separation:Math.hypot(left.position.x-right.position.x,left.position.y-right.position.y,left.position.z-right.position.z),
+    relativeSpeed:Math.hypot(left.velocity.x-right.velocity.x,left.velocity.y-right.velocity.y,left.velocity.z-right.velocity.z)};
+}
+
+export function screenConjunction(first:Elements,second:Elements,start:number,end:number) {
+  const a=makeOrbit(first),b=makeOrbit(second);
+  if(first.noradId===second.noradId||!Number.isFinite(start+end)||end<=start||end-start>dayMs||
+    [a,b].some(orbit=>Math.max(Math.abs(start-orbit.epoch),Math.abs(end-orbit.epoch))>propagationWindow))return null;
+  const relative=(time:number)=>relativeStateAt(a,b,time);
+  const score=(time:number)=>relative(time)?.separation??Infinity;
+  const samples:NonNullable<ReturnType<typeof relativeStateAt>>[]=[];
+  let best=relative(start);
+  const accept=(time:number)=>{
+    const candidate=relative(time);
+    if(candidate){samples.push(candidate);if(!best||candidate.separation<best.separation)best=candidate;}
   };
-  let previous = start;
-  let middle = Math.min(start + 30000, end);
-  accept(extremum(start, middle, score));
-  while (middle < end) {
-    const next = Math.min(middle + 30000, end);
-    const value = score(middle);
-    if (value <= score(previous) && value <= score(next)) accept(extremum(previous, next, score));
-    previous = middle;
-    middle = next;
+  const step=10000;
+  let previous=start,middle=Math.min(start+step,end);
+  accept(start);accept(extremum(start,middle,score));
+  while(middle<end){
+    const next=Math.min(middle+step,end);
+    accept(middle);
+    const value=score(middle);
+    if(value<=score(previous)&&value<=score(next))accept(extremum(previous,next,score));
+    previous=middle;middle=next;
   }
-  accept(extremum(previous, end, score));
-  accept(end);
-  return best;
+  accept(extremum(previous,end,score));accept(end);
+  if(!best)return null;
+  const profile=[...new Map(samples.map(sample=>[sample.time,sample])).values()].sort((left,right)=>left.time-right.time);
+  return {...best,samples:profile};
 }

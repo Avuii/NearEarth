@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
-import { Activity, Languages, BookOpen, Satellite, Sun, Orbit, LibraryBig, FlaskConical } from "lucide-react";
+import { Activity, Languages, BookOpen, Satellite, Sun, Orbit, LibraryBig, FlaskConical, Gauge, Magnet, Sparkles, CloudSun, CalendarDays, Trash2, Crosshair, List } from "lucide-react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import logo from "./assets/logo.png";
 import { StarfieldBackground } from "./components/starfield-background";
@@ -14,6 +14,8 @@ import { moduleLinks } from "./features/navigation";
 import { SatelliteWatchlist } from "./features/satellite-watchlist";
 import { MonitoringAlertCount, MonitoringAlerts } from "./features/monitoring-alerts";
 
+const satelliteTabIcons = { "": Gauge, catalog: List, tracker: Orbit, iss: Satellite, passes: CalendarDays, debris: Trash2, conjunctions: Crosshair };
+const weatherTabIcons = { "": Gauge, solar: Sun, geomagnetic: Magnet, aurora: Sparkles, atmosphere: CloudSun };
 const educationTabIcons = { "": BookOpen, satellites: Satellite, "space-weather": Sun, orbits: Orbit, glossary: LibraryBig, lab: FlaskConical };
 
 const MissionOverview = lazy(() => import("./features/mission-overview").then(m => ({ default: m.MissionOverview })));
@@ -29,11 +31,13 @@ const AsteroidDetailsCard = lazy(() => import("./components/asteroid-details-car
 const SatelliteCatalog = lazy(() => import("./features/satellites").then(m => ({ default: m.SatelliteCatalog })));
 const SatelliteExplorerPage = lazy(() => import("./features/satellites").then(m => ({ default: m.SatelliteExplorerPage })));
 const SatelliteDetail = lazy(() => import("./features/satellites").then(m => ({ default: m.SatelliteDetail })));
-const PassPlanner = lazy(() => import("./features/satellites").then(m => ({ default: m.PassPlanner })));
-const Conjunctions = lazy(() => import("./features/satellites").then(m => ({ default: m.Conjunctions })));
+const PassPlanner = lazy(() => import("./features/satellite-observation-planner").then(m => ({ default: m.SatelliteObservationPlanner })));
+const Conjunctions = lazy(() => import("./features/conjunction-analyzer").then(m => ({ default: m.OrbitalConjunctionAnalyzer })));
 const SpaceWeatherPage = lazy(() => import("./features/space-weather").then(m => ({ default: m.SpaceWeatherPage })));
+const AuroraExplorer = lazy(() => import("./features/aurora-explorer").then(m => ({ default: m.AuroraExplorer })));
+const SolarActivityDashboard = lazy(() => import("./features/solar-activity").then(m => ({ default: m.SolarActivityDashboard })));
 const WeatherWarnings = lazy(() => import("./features/space-weather").then(m => ({ default: m.WeatherWarnings })));
-const Atmosphere = lazy(() => import("./features/education").then(m => ({ default: m.Atmosphere })));
+const Atmosphere = lazy(() => import("./features/atmospheric-drag-simulator").then(m => ({ default: m.AtmosphericDragSimulator })));
 const Education = lazy(() => import("./features/education").then(m => ({ default: m.Education })));
 
 function readList<T>(key: string, valid: (item: unknown) => item is T): T[] {
@@ -97,7 +101,7 @@ export default function App() {
   if (validModule && location.pathname.split("/").filter(Boolean).length <= (section === "object" ? 3 : 2))
     switch (module) {
       case "":
-        if (!section) content = <MissionOverview lang={lang} watchedAsteroids={watchlistIds} watchedSatellites={satellites} />;
+        if (!section) content = <MissionOverview lang={lang} watchedAsteroids={watchlistIds} watchedSatellites={satellites} onWatchSatellite={toggleSatellite} />;
         break;
       case "asteroids":
         if (section === "close-approaches") {
@@ -122,7 +126,7 @@ export default function App() {
           const norad = section === "iss" ? 25544 : Number(id);
           content = <SatelliteDetail key={norad + ":" + group} id={norad} group={section === "iss" ? undefined : group}
             lang={lang} watched={satellites.some(item => item.id === norad)} onWatch={toggleSatellite} />;
-        } else if (section === "passes") content = <PassPlanner lang={lang} key={location.search} />;
+        } else if (section === "passes") content = <PassPlanner lang={lang} key={location.search} watched={satellites} onWatch={toggleSatellite} />;
         else if (section === "conjunctions") content = <Conjunctions lang={lang} />;
         else if (section === "tracker") content = <SatelliteExplorerPage key={location.search} lang={lang} watched={satellites} onWatch={toggleSatellite}/>;
         else if (section === "catalog" || section === "debris")
@@ -131,7 +135,9 @@ export default function App() {
         break;
       case "space-weather":
         if (section === "atmosphere") content = <Atmosphere lang={lang} />;
-        else if (!section || ["solar", "geomagnetic", "aurora"].includes(section))
+        else if (section === "solar") content = <SolarActivityDashboard lang={lang} />;
+        else if (section === "aurora") content = <AuroraExplorer lang={lang} />;
+        else if (!section || section === "geomagnetic")
           content = <SpaceWeatherPage lang={lang} view={section || "overview"} />;
         break;
       case "watchlist":
@@ -197,11 +203,11 @@ export default function App() {
         </header>
         <main className="relative z-10 mx-auto w-full max-w-7xl flex-1 px-3 py-5 sm:px-5 sm:py-8 lg:px-8">
           {validModule && validModule.tabs.length > 0 && <nav aria-label={tr(lang, "Module navigation", "Nawigacja modułu")}
-            className={module === "education" ? "mb-6 flex flex-wrap gap-1 rounded-2xl border border-white/10 bg-white/[0.025] p-1" : "mb-6 flex flex-wrap gap-2 border-b border-border pb-3"}>
+            className={(module === "education" || module === "space-weather" || module === "satellites") ? "mb-6 flex flex-wrap gap-1 rounded-2xl border border-white/10 bg-white/[0.025] p-1" : "mb-6 flex flex-wrap gap-2 border-b border-border pb-3"}>
             {validModule.tabs.map(([path, en, pl]) => {
-              const Icon = module === "education" ? educationTabIcons[path as keyof typeof educationTabIcons] : undefined;
+              const Icon = module === "education" ? educationTabIcons[path as keyof typeof educationTabIcons] : module === "space-weather" ? weatherTabIcons[path as keyof typeof weatherTabIcons] : module === "satellites" ? satelliteTabIcons[path as keyof typeof satelliteTabIcons] : undefined;
               return <NavLink key={path} to={"/" + module + (path ? "/" + path : "")} end
-                className={module === "education" ? "flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium text-muted-foreground transition hover:bg-white/[0.06] hover:text-foreground aria-[current=page]:bg-cyan-300 aria-[current=page]:text-slate-950" : "rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground aria-[current=page]:bg-secondary aria-[current=page]:text-cyan-300"}>
+                className={(module === "education" || module === "space-weather" || module === "satellites") ? "flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium text-muted-foreground transition hover:bg-white/[0.06] hover:text-foreground aria-[current=page]:bg-cyan-300 aria-[current=page]:text-slate-950" : "rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground aria-[current=page]:bg-secondary aria-[current=page]:text-cyan-300"}>
                 {Icon && <Icon className="h-4 w-4" aria-hidden="true"/>}{tr(lang, en, pl)}
               </NavLink>;
             })}

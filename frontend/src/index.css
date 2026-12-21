@@ -96,13 +96,14 @@ body {
 .overview-kp{display:grid;gap:.4rem;padding:.4rem 0;}.overview-kp-scale{display:grid;grid-template-columns:repeat(10,1fr);gap:2px;}.overview-kp-scale span{position:relative;text-align:center;border-radius:3px;color:#fff;font-size:.65rem;padding:.25rem 0;}.overview-kp-scale i{position:absolute;inset:-3px;border:2px solid #fff;border-radius:4px;}
 .overview-bulletin { display:grid;gap:.2rem;padding:.5rem;border-radius:.5rem;background:rgb(17 30 42 / .4);font-size:.7rem;color:#9fb0bf; }.overview-bulletin strong{color:#e2e8f0;}
 .overview-empty{padding:1rem;border:1px dashed #304555;background:#0b1520;border-radius:.6rem;font-size:.82rem;color:#9fafbf;}
-.dashboard-earth .explorer-scene{height:clamp(290px,35vw,425px);}
+.explorer-compact .explorer-scene{height:clamp(290px,35vw,425px);}
+.satellite-explorer.explorer-compact .explorer-workspace.has-details{grid-template-columns:minmax(0,1fr);}
+.explorer-compact .explorer-details{max-height:none;}
 .dashboard-asteroid-scene{height:clamp(340px,38vw,460px);}
-.dashboard-selected-panel{position:absolute;right:.7rem;bottom:.7rem;z-index:5;display:grid;gap:.3rem;max-width:min(225px,65%);border:1px solid rgb(103 232 249 / .25);border-radius:.7rem;background:rgb(8 15 24 / .76);padding:.65rem;font-size:.75rem;color:#b8c5d1;}
 .orbital-expanded{position:fixed;inset:0;z-index:9999;overflow:auto;background:#02040a;height:100dvh;width:100vw;padding:.5rem;}
 main:has(.orbital-expanded){z-index:60;}
-.orbital-expanded .dashboard-asteroid-scene,.dashboard-earth.orbital-expanded .explorer-scene,.dashboard-earth:fullscreen .explorer-scene{height:calc(100dvh - 5.5rem);}
-.dashboard-earth:fullscreen{background:#02040a;padding:.7rem;}
+.orbital-expanded .dashboard-asteroid-scene{height:calc(100dvh - 5.5rem);}
+
 .overview-timeline{display:grid;gap:.3rem;max-height:420px;overflow:auto;}.overview-timeline>a{display:flex;align-items:flex-start;gap:.6rem;padding:.6rem;border-bottom:1px solid #233746;font-size:.8rem;}.overview-timeline>a:hover{background:#142736;}.overview-timeline div{display:grid;gap:.2rem;flex:1;min-width:0;}.overview-timeline time,.overview-timeline small{font-size:.68rem;color:#98acbc;}.timeline-dot{margin-top:.3rem;width:.5rem;height:.5rem;flex-shrink:0;border-radius:50%;background:#67e8f9;}.timeline-dot.asteroid{background:#fbbf24;}.timeline-dot.weather{background:#a78bfa;}
 .overview-watch-row{display:flex;align-items:center;gap:.6rem;padding:.65rem;border:1px solid rgb(103 232 249 / .14);border-radius:.6rem;background:rgb(16 27 39 / .42);}.overview-watch-row div{display:grid;gap:.2rem;min-width:0;}.overview-watch-row small{color:#9cafbd;font-size:.7rem;}
 .overview-dashboard .education-illustration:focus-within .edu-flow,.overview-card:hover .education-illustration[data-visible="true"] .edu-flow{animation-play-state:running;}
@@ -451,3 +452,74 @@ select,
 textarea {
   font: inherit;
 }
+.solar-dashboard { min-width: 0; }
+.solar-telemetry-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65rem; }
+.solar-telemetry { display:grid; align-content:start; gap:.3rem; padding:.8rem; min-width:0; border-color:#223849; background:linear-gradient(145deg,rgb(12 27 38 / .65),rgb(7 13 22 / .48)); }
+.solar-telemetry strong { font:600 clamp(1.05rem,2vw,1.5rem) ui-monospace,monospace; color:#a5f3fc; overflow-wrap:anywhere; }
+.solar-telemetry strong small { font-size:.65rem; color:#9db0bf; }
+.solar-panel,.solar-detail-panel { display:grid; gap:.8rem; padding:clamp(.8rem,2vw,1.2rem); min-width:0; background:rgb(8 14 22 / .66); border-color:#203444; }
+.solar-detail-panel { background:rgb(12 23 35 / .65); }
+.solar-wind-charts,.solar-magnetic-charts { display:grid; gap:.7rem; grid-template-columns:minmax(0,1fr); align-items:start; }
+.solar-series { padding:.85rem; overflow:visible; min-width:0; }
+.solar-chart-container { min-width:0; position:relative; }
+.solar-chart-range { color:#97a9b8; font-size:.66rem; padding:.35rem .25rem; line-height:1.55; }
+.solar-chart-dialog { margin:auto; width:min(900px,95vw); max-height:90dvh; overflow:auto; background:#0a1320; color:#e2e8f0; border:1px solid #31546c; border-radius:1rem; padding:1rem; }
+.solar-chart-dialog[open] { display:grid; gap:1rem; }
+.solar-chart-dialog::backdrop { background:#000b; backdrop-filter:blur(4px); }
+.solar-summary { display:flex; gap:.8rem; padding:.85rem; align-items:center; min-width:0; background:linear-gradient(145deg,rgb(13 23 32 / .62),rgb(7 12 20 / .6)); border-color:#203747; }
+.solar-summary-art { flex:0 0 min(100px,30%); min-width:0; }
+.solar-summary-art .education-illustration { margin:0; }
+.solar-summary button[aria-pressed=true] { border-color:#67e8f9; color:#67e8f9; }
+.solar-field { display:grid; gap:.2rem; color:#a7bac8; font-size:.7rem; min-width:0; }
+.solar-field input { color-scheme:dark; }
+.solar-explorer-tools { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; }
+.solar-explorer-tools > div:nth-child(2) { flex:1 1 190px; }
+.solar-event-table { width:100%; min-width:640px; text-align:left; font-size:.78rem; }
+.solar-event-table th { color:#9eb0bf; padding:.5rem; border-bottom:1px solid #25394c; font-weight:500; }
+.solar-event-table td { vertical-align:middle; padding:.55rem .5rem; border-bottom:1px solid #203040; }
+.solar-event-table tr:hover td { background:rgb(22 43 57 / .38); }
+.solar-event-table .lab-view-button { white-space:nowrap; }
+.solar-details-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr)); gap:.5rem; }
+.solar-details-grid div { min-width:0; padding:.6rem; background:rgb(16 30 43 / .46); border:1px solid #23384a; border-radius:.6rem; }
+.solar-details-grid dt { color:#9cafbd;font-size:.7rem; }
+.solar-details-grid dd { color:#e2e8f0;font-size:.8rem; overflow-wrap:anywhere; margin-top:.25rem; }
+.solar-empty { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.5rem; padding:.7rem; border:1px dashed #304555; border-radius:.6rem; background:rgb(8 17 26 / .42); font-size:.8rem; color:#a6b8c5; }
+.solar-flare-empty { display:flex; align-items:center; gap:.8rem; padding:.7rem; background:rgb(8 14 22 / .62); border-color:#203444; }
+.solar-flare-empty .solar-empty { border:0; padding:.3rem 0; background:none; }
+.solar-arrival-head { display:flex; align-items:center; flex-wrap:wrap; gap:1rem; }
+.solar-arrival-art { width:min(200px,100%); }
+.solar-arrival-head > div:last-child { flex:1 1 220px; }
+.solar-model-group { border:1px solid #263d50; border-radius:.65rem; background:rgb(12 24 34 / .5); overflow:hidden; }
+.solar-model-group summary { display:flex; gap:.5rem; justify-content:space-between; align-items:center; cursor:pointer; padding:.6rem; font-size:.8rem; }
+.solar-model-group summary strong { overflow-wrap:anywhere; }
+.solar-model-detail { display:grid; gap:.5rem; padding:.6rem; border-top:1px solid #293d4d; }
+.solar-model-detail .lab-view-button { width:fit-content; }
+.solar-summary-art:hover .edu-flow,.solar-arrival-art:hover .edu-cme { animation-play-state:running; }
+@media(min-width:640px) { .solar-telemetry-grid {grid-template-columns:repeat(3,minmax(0,1fr));} .solar-wind-charts,.solar-magnetic-charts {grid-template-columns:repeat(2,minmax(0,1fr));} .solar-wind-charts > :last-child {grid-column:1/-1;} }
+@media(min-width:1024px) { .solar-telemetry-grid {grid-template-columns:repeat(5,minmax(0,1fr));} .solar-wind-charts {grid-template-columns:repeat(3,minmax(0,1fr));} .solar-wind-charts > :last-child {grid-column:auto;} }
+.science-workspace{display:grid;grid-template-columns:minmax(0,1fr);gap:.85rem;align-items:start;}
+.observation-location-controls{display:grid;gap:.65rem;min-width:0;}
+.observation-map{display:grid;gap:.65rem;min-width:0;background:#080e17;border:1px solid #263d50;border-radius:.75rem;padding:.65rem;}
+.observation-map:fullscreen,.observation-map.explorer-expanded{width:100%;height:100%;overflow:auto;background:#080e17;align-content:start;}
+.observation-map-viewport{position:relative;overflow:hidden;border:1px solid #254052;border-radius:.6rem;min-width:0;width:100%;margin:auto;background:#02040a;}
+.observation-map-viewport canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair;transform-origin:center;}
+.map-hover{position:absolute;bottom:.4rem;left:.4rem;padding:.35rem .5rem;background:#08121fe8;color:#b5edff;border:1px solid #34546a;border-radius:.4rem;font-size:.7rem;pointer-events:none;}
+.aurora-legend{display:flex;align-items:center;gap:.4rem;font-size:.7rem;color:#a6bbc9;flex-wrap:wrap;}
+.aurora-legend i{width:clamp(70px,22%,140px);height:.5rem;border-radius:.3rem;background:linear-gradient(90deg,#15302b,#2ca76c,#75ffc0);}
+.drag-parameter{display:grid;grid-template-columns:minmax(0,1fr) 75px;gap:.5rem;align-items:center;}
+.drag-parameter>input{padding:.35rem;}
+.pass-times{display:grid;gap:.35rem;}
+.pass-times>div{display:grid;grid-template-columns:4rem minmax(0,1fr) auto;gap:.4rem;border-bottom:1px solid #253a4a;padding:.3rem 0;font-size:.72rem;}
+.pass-times span,.pass-times small{color:#9eafbf;}
+.pass-times strong{font-weight:500;overflow-wrap:anywhere;}
+.sky-plot{display:grid;gap:.65rem;max-width:520px;margin:auto;width:100%;}
+.sky-plot svg{width:100%;max-height:350px;background:radial-gradient(ellipse,#0c2131,#030910 75%);border:1px solid #263d50;border-radius:.75rem;}
+.conjunction-a{border-color:rgb(103 232 249 / .35);}
+.conjunction-b{border-color:rgb(196 181 253 / .4);}
+.conjunction-a h2{color:#67e8f9;}.conjunction-b h2{color:#c4b5fd;}
+@media(min-width:1050px){.science-workspace{grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);}}
+.asteroid-compact-details{width:min(220px,70%);max-height:46%;overflow-y:auto;padding:.65rem;}
+.asteroid-compact-details .space-y-2{max-height:12vh;}
+.asteroid-compact-details .text-lg{font-size:.95rem;}
+.solar-heading-art{width:78px;flex-shrink:0;}
+@media(max-width:600px){.asteroid-compact-details{max-height:42%;}}

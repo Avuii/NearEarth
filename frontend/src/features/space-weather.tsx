@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { Language } from "../lib/i18n";
 import { Card } from "../components/ui/card";
-import earthMap from "../assets/2k_earth_daymap.jpg";
+import { ObservationMap, makeAuroraGrid, readObservationLocation } from "./observation-location";
 import { Series } from "./series";
 import { downloadJson, formatUtc, inputClass, linkClass, LoadState, monitoringApi, PageTitle, panelClass,
   parseUtc, SourceLine, tr, useLoad, type Snapshot } from "./shared";
@@ -232,77 +232,25 @@ function SolarEvents({ lang, product }: { lang: Language; product: "flares" | "c
   </Card>;
 }
 
-function AuroraMap({ lang }: { lang: Language }) {
-  const load = useWeather<Aurora>("aurora");
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [hemisphere, setHemisphere] = useState("global");
-  const [site, setSite] = useState<{ lat: number; lon: number } | null>(null);
-  useEffect(() => {
-    const context = canvas.current?.getContext("2d");
-    const product = load.data?.data;
-    if (!context || !Array.isArray(product?.coordinates)) return;
-    context.clearRect(0, 0, 360, 180);
-    for (const [lon, lat, intensity] of product.coordinates) {
-      if (intensity <= 0 || intensity > 100 || lat < -90 || lat > 90 ||
-        (hemisphere === "north" && lat < 0) || (hemisphere === "south" && lat > 0)) continue;
-      context.fillStyle = `rgba(69, 255, 152, ${Math.min(0.92, Math.sqrt(intensity / 100))})`;
-      context.fillRect(((lon + 180) % 360 + 360) % 360, Math.min(179, 90 - lat), 1, 1);
-    }
-  }, [load.data, hemisphere]);
-  if (!load.data) return <LoadState lang={lang} {...load} />;
-  const product = load.data.data;
-  const sitePoint = site && product.coordinates?.find(([lon, lat]) => lat === Math.round(site.lat)
-    && ((lon + 360) % 360) === ((Math.round(site.lon) + 360) % 360));
+function AuroraMap({lang}:{lang:Language}) {
+  const load=useWeather<Aurora>("aurora");
+  const [location,setLocation]=useState(readObservationLocation);
+  const product=load.data?.data;
+  const grid=useMemo(()=>product&&Array.isArray(product.coordinates)?makeAuroraGrid(product.coordinates):undefined,[product]);
+  if(!load.data||!product)return <LoadState lang={lang} {...load}/>;
   return <Card className={panelClass}>
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="text-lg font-semibold">{tr(lang, "OVATION aurora forecast", "Prognoza zorzy OVATION")}</h2>
-      <select className={inputClass} value={hemisphere} onChange={event => setHemisphere(event.target.value)}
-        aria-label={tr(lang, "Hemisphere", "Półkula")}>
-        <option value="global">{tr(lang, "Both hemispheres", "Obie półkule")}</option>
-        <option value="north">{tr(lang, "Northern hemisphere", "Półkula północna")}</option>
-        <option value="south">{tr(lang, "Southern hemisphere", "Półkula południowa")}</option>
-      </select>
-    </div>
-    <div className="relative mx-auto aspect-[2/1] max-w-4xl overflow-hidden rounded-md border border-border">
-      <img src={earthMap} alt="" className="absolute inset-0 h-full w-full opacity-55" />
-      <canvas ref={canvas} width={360} height={180} className="absolute inset-0 h-full w-full"
-        aria-label={tr(lang, "Map of OVATION forecast intensity. Brighter green marks higher estimated intensity.",
-          "Mapa intensywności OVATION. Jaśniejsza zieleń oznacza wyższą prognozowaną intensywność.")} role="img" />
-      {site && <span className="absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-slate-900"
-        style={{ left: (site.lon + 180) / 3.6 + "%", top: (90 - site.lat) / 1.8 + "%" }} aria-hidden="true" />}
-    </div>
-    <p className="text-sm">{tr(lang, "Observation", "Obserwacja")} {product["Observation Time"]} · {tr(lang, "Forecast", "Prognoza")} {product["Forecast Time"]}</p>
-    <p className="text-sm text-muted-foreground">{tr(lang, "Brighter green indicates higher modeled auroral intensity. Visibility depends on darkness, cloud cover, local conditions and forecast uncertainty.",
-      "Jaśniejsza zieleń oznacza większą modelowaną intensywność zorzy. Widoczność zależy od ciemności, zachmurzenia, warunków lokalnych i niepewności prognozy.")}</p>
-    <details>
-      <summary className={linkClass + " cursor-pointer text-sm"}>{tr(lang, "Check an observation location", "Sprawdź miejsce obserwacji")}</summary>
-      <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={event => {
-        event.preventDefault();
-        const form = new FormData(event.currentTarget);
-        const lat = Number(form.get("lat"));
-        const lon = Number(form.get("lon"));
-        if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) setSite({ lat, lon });
-      }}>
-        <label className="grid gap-1 text-sm">{tr(lang, "Latitude (°)", "Szerokość (°)")}
-          <input className={inputClass} name="lat" type="number" min={-90} max={90} step="any" required /></label>
-        <label className="grid gap-1 text-sm">{tr(lang, "Longitude (°)", "Długość (°)")}
-          <input className={inputClass} name="lon" type="number" min={-180} max={180} step="any" required /></label>
-        <button type="submit" className={inputClass + " hover:bg-secondary"}>{tr(lang, "Check grid cell", "Sprawdź punkt siatki")}</button>
-      </form>
-      {site && <p role="status" className="mt-2 text-sm">{site.lat}°, {site.lon}° · {sitePoint && sitePoint[2] >= 0
-        ? tr(lang, "Nearest OVATION grid intensity", "Intensywność najbliższego punktu OVATION") + " " + sitePoint[2] + " / 100"
-        : tr(lang, "No grid value at this location.", "Brak wartości siatki w tym miejscu.")}</p>}
-    </details>
-    <ProductState lang={lang} source={load.data} />
+    <h2 className="font-semibold">{tr(lang,"OVATION aurora forecast","Prognoza zorzy OVATION")}</h2>
+    <ObservationMap lang={lang} location={location} onChange={setLocation} aurora={grid} forecastTime={parseUtc(product["Forecast Time"])}/>
+    <p className="text-sm">{tr(lang,"Observation","Obserwacja")} {product["Observation Time"]} · {tr(lang,"Forecast","Prognoza")} {product["Forecast Time"]}</p>
+    <ProductState lang={lang} source={load.data}/>
   </Card>;
 }
 
 export function SpaceWeatherPage({ lang, view }: { lang: Language; view: string }) {
   const overview = view === "overview";
   const geo = view === "geomagnetic";
-  const solar = view === "solar";
   return <div className="space-y-5">
-    <PageTitle title={tr(lang, "Space weather", "Pogoda kosmiczna")}
+    <PageTitle title={geo ? tr(lang,"Geomagnetic activity","Aktywność geomagnetyczna") : view==="aurora" ? tr(lang,"Aurora forecast","Prognoza zorzy") : tr(lang, "Space weather", "Pogoda kosmiczna")}
       description={tr(lang, "NOAA observations and forecasts alongside NASA’s solar event catalog.",
         "Obserwacje i prognozy NOAA oraz katalog zdarzeń słonecznych NASA.")} />
     {(overview || geo) && <>
@@ -310,13 +258,11 @@ export function SpaceWeatherPage({ lang, view }: { lang: Language; view: string 
       <div className="grid gap-4 lg:grid-cols-2"><KpChart lang={lang} /><KpChart lang={lang} forecast /></div>
     </>}
     {geo && <KpArchive lang={lang} />}
-    {(overview || solar) && <>
+    {overview && <>
       <SolarWind lang={lang} product="wind" compact={overview} />
-      {solar && <SolarWind lang={lang} product="magnetic" />}
       <div className="grid gap-4 lg:grid-cols-3">
         <SolarEvents lang={lang} product="flares" /><SolarEvents lang={lang} product="cmes" /><SolarEvents lang={lang} product="particles" />
       </div>
-      {solar && <SolarEvents lang={lang} product="arrivals" />}
     </>}
     {(overview || view === "aurora") && <AuroraMap lang={lang} />}
     {(overview || geo) && <WeatherWarnings lang={lang} />}

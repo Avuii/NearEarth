@@ -5,7 +5,7 @@ import type { Language } from "../lib/i18n";
 import { getDashboardData } from "../services/nearEarthApi";
 import { Card } from "../components/ui/card";
 import { getCatalog, getSatellite, satelliteLink, type WatchedSatellite } from "./satellite-api";
-import { dayMs, makeOrbit, predictPasses, stateAt } from "./orbits";
+import { dayMs, makeOrbit, predictPasses, stateAt, type Elements } from "./orbits";
 import { numeric, weather, type ScaleProduct } from "./space-weather";
 import { formatUtc, linkClass, parseUtc, SourceLine, tr, type Source } from "./shared";
 import { Series } from "./series";
@@ -16,7 +16,8 @@ import { missions } from "./satellite-education-data";
 import { MissionIllustration } from "./satellite-mission-illustrations";
 
 const SolarSystem = lazy(()=>import("../components/orbital-visualization").then(module=>({default:module.OrbitalVisualization})));
-const EarthPreview = lazy(()=>import("./dashboard-earth-preview").then(module=>({default:module.DashboardEarthPreview})));
+const EarthPreview = lazy(()=>import("./earth-orbit").then(module=>({default:module.EarthOrbit})));
+const emptySatellites: Elements[]=[];
 const emptyAsteroids: NonNullable<Awaited<ReturnType<typeof getDashboardData>>["objects"]>=[];
 type Row=Record<string,string|number|boolean|null>;
 type OverviewEvent={kind:"asteroid"|"satellite"|"weather";time:number;title:string;description:string;source:string;link:string;watched?:boolean};
@@ -66,7 +67,7 @@ const dailyFacts:{id:IllustrationId;en:string;pl:string;textEn:string;textPl:str
   {id:"asteroids-bennu",en:"Bennu",pl:"Bennu",textEn:"OSIRIS-REx returned material from asteroid Bennu to Earth.",textPl:"OSIRIS-REx dostarczył próbki z asteroidy Bennu na Ziemię.",route:"/education",source:"https://science.nasa.gov/mission/osiris-rex/"},
 ];
 
-export function MissionOverview({lang,watchedAsteroids,watchedSatellites}:{lang:Language;watchedAsteroids:string[];watchedSatellites:WatchedSatellite[]}) {
+export function MissionOverview({lang,watchedAsteroids,watchedSatellites,onWatchSatellite}:{lang:Language;watchedAsteroids:string[];watchedSatellites:WatchedSatellite[];onWatchSatellite:(item:WatchedSatellite)=>void}) {
   const t=(en:string,pl:string)=>tr(lang,en,pl);
   const [params,setParams]=useSearchParams();
   const [now,setNow]=useState(Date.now);
@@ -118,13 +119,6 @@ export function MissionOverview({lang,watchedAsteroids,watchedSatellites}:{lang:
     const pass=snapshot&&locationValid?predictPasses(snapshot.data,latitude,longitude,10,timestampMinute,timestampMinute+dayMs)?.find(pass=>!pass.clipped):undefined;
     return {item,snapshot,position,pass};
   }),[watchedKey,iss.data,watchedData.data,timestampMinute,locationValid,latitude,longitude]);
-  const previewObjects=useMemo(()=>{
-    const data=new Map((catalog.data?.items??[]).slice(0,8).map(item=>[item.noradId,item]));
-    for(const row of watchedData.data??[])if(row.snapshot)data.set(row.item.id,row.snapshot.data);
-    if(iss.data){data.delete(25544);return [iss.data.data,...data.values()];}
-    return [...data.values()];
-  },[catalog.data,watchedData.data,iss.data]);
-  const previewGroups=useMemo(()=>({25544:"stations",...Object.fromEntries(watchedSatellites.map(item=>[item.id,item.group]))}),[watchedKey]);
   const satelliteView=params.get("view")==="satellites"||params.get("view")==="earth";
   const events:OverviewEvent[]=[
     ...flybys.map(item=>({kind:"asteroid" as const,time:item.closeApproachEpochMs!,title:item.name,description:`${fmt(item.missDistanceLunar,2)} LD · NASA NeoWs`,source:"NASA NeoWs",link:astroLink(item.id),watched:watchedAsteroids.includes(item.id)})),
@@ -170,7 +164,7 @@ export function MissionOverview({lang,watchedAsteroids,watchedSatellites}:{lang:
     </div>
     <div className="grid gap-4 xl:grid-cols-[1.4fr_1fr]">
       <Card className="overview-card"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">{t("Orbital visualization","Wizualizacja orbit")}</h2><div className="explorer-tabs"><button type="button" aria-pressed={!satelliteView} onClick={()=>setParams({view:"asteroids"})}>{t("Asteroids","Asteroidy")}</button><button type="button" aria-pressed={satelliteView} onClick={()=>setParams({view:"satellites"})}>{t("Satellites","Satelity")}</button></div></div>
-        <Suspense fallback={<DataState lang={lang}/>}>{satelliteView?<EarthPreview lang={lang} objects={previewObjects} groups={previewGroups} time={now} initialSelectedId={selectedSatellite} onSelect={setSelectedSatellite}/>:<SolarSystem compact lang={lang} apiAsteroids={nasa.data?.objects??emptyAsteroids} watchedIds={watchedAsteroids} initialSelectedId={selectedAsteroid} onSelectAsteroid={setSelectedAsteroid}/>}</Suspense>
+        <Suspense fallback={<DataState lang={lang}/>}>{satelliteView?<EarthPreview lang={lang} objects={emptySatellites} variant="compact" catalogMode initialId={selectedSatellite} onSelect={setSelectedSatellite} watched={watchedSatellites} onWatch={onWatchSatellite}/>:<SolarSystem compact lang={lang} apiAsteroids={nasa.data?.objects??emptyAsteroids} watchedIds={watchedAsteroids} initialSelectedId={selectedAsteroid} onSelectAsteroid={setSelectedAsteroid}/>}</Suspense>
       </Card>
       <Card className="overview-card"><h2 className="flex gap-2 font-semibold"><CalendarDays className="size-5 text-cyan-300"/>{t("Space timeline","Oś wydarzeń kosmicznych")}</h2><div className="flex flex-wrap gap-2"><select className="lab-select" aria-label={t("Event type","Typ wydarzenia")} value={eventFilter} onChange={event=>setEventFilter(event.target.value)}>{[["all",t("All","Wszystkie")],["asteroid",t("Asteroids","Asteroidy")],["satellite",t("Satellites","Satelity")],["weather",t("Space weather","Pogoda kosmiczna")],["watched",t("Watched","Obserwowane")]].map(([id,label])=><option key={id} value={id}>{label}</option>)}</select><select className="lab-select" aria-label={t("Event range","Zakres wydarzeń")} value={eventDays} onChange={event=>setEventDays(Number(event.target.value))}>{[1,3,7].map(value=><option key={value} value={value}>{value} {t("days","dni")}</option>)}</select></div>
         <div className="overview-timeline">{events.length?events.map((event,index)=><Link key={event.title+event.time+index} to={event.link}><i className={"timeline-dot "+event.kind}/><div><time>{formatUtc(event.time)}</time><strong>{event.title}{event.watched&&" ★"}</strong><small>{event.description} · {event.source}</small></div><ArrowUpRight className="size-4"/></Link>):<p className="overview-empty">{t("No upcoming events in the available data.","Brak nadchodzących wydarzeń w dostępnych danych.")}</p>}</div>

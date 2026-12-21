@@ -20,7 +20,7 @@ export type OrbitEntry = { elements: Elements; orbit: ReturnType<typeof makeOrbi
 export type MarkerHit = { object: Elements; type: ObjectType; altitude: number; x: number; y: number };
 type Props = {
   entries: OrbitEntry[]; selected?: number; time: number; layers: SceneLayers; camera: { mode: CameraMode; nonce: number };
-  isolate: boolean; comparePair: boolean; showSunDirection?: boolean; lang: Language; onSelect: (ids: number[]) => void; onHover: (hit: MarkerHit | null) => void;
+  isolate: boolean; comparePair: boolean; comparisonIds?: number[]; showSunDirection?: boolean; lang: Language; onSelect: (ids: number[]) => void; onHover: (hit: MarkerHit | null) => void;
   onCount: (count: number) => void; onPerformance: (ms: number) => void;
 };
 
@@ -94,8 +94,10 @@ export function EarthOrbitScene(props: Props) {
     const orbitLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xfde047 }));
     const trackLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x22d3ee }));
     const comparison = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf472b6 }));
+    const separationLine = new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xcbd5e1,transparent:true,opacity:.85}));
+    separationLine.visible=false;
     const velocity = new THREE.ArrowHelper(new THREE.Vector3(1,0,0), new THREE.Vector3(), .23, 0x86efac, .06, .035);
-    scene.add(points, highlight, hoverMarker, orbitLine, trackLine, comparison, velocity);
+    scene.add(points, highlight, hoverMarker, orbitLine, trackLine, comparison, velocity, separationLine);
     const rendered: { entry: OrbitEntry; position: THREE.Vector3; altitude: number }[] = [];
     const projected = new THREE.Vector3();
     const ray = new THREE.Ray();
@@ -178,10 +180,11 @@ export function EarthOrbitScene(props: Props) {
           if (!state) continue;
           const point = globeVector(state.fixed);
           coordinates.setXYZ(rendered.length, point.x, point.y, point.z);
-          color.set(objectColors[entry.type]); colors.setXYZ(rendered.length, color.r, color.g, color.b);
+          color.set(now.comparePair?(entry.elements.noradId===now.comparisonIds?.[0]?"#67e8f9":"#c4b5fd"):objectColors[entry.type]); colors.setXYZ(rendered.length, color.r, color.g, color.b);
           rendered.push({ entry, position: point, altitude: state.altitude });
           if (index === selectedIndex) {
             highlight.visible = true; highlight.position.copy(point);
+            highlight.material.color.set(now.comparePair?(entry.elements.noradId===now.comparisonIds?.[0]?"#67e8f9":"#c4b5fd"):"#fde047");
             velocity.position.copy(point); velocity.setDirection(globeVector(eciToEcf(state.velocity, angle), 1).normalize());
           }
         }
@@ -193,8 +196,12 @@ export function EarthOrbitScene(props: Props) {
           const states = samples.flatMap(sample => sample.state ? [sample.state] : []);
           replaceGeometry(orbitLine, states.map(state => globeVector(eciToEcf(state.position, angle))));
           replaceGeometry(trackLine, states.map(state => globeVector(state.fixed).normalize().multiplyScalar(1.008)));
+          orbitLine.material.color.set(now.comparePair?(now.selected===now.comparisonIds?.[0]?"#67e8f9":"#c4b5fd"):"#fde047");
           if (now.comparePair) {
             const other = now.entries.find(entry => entry.elements.noradId !== now.selected);
+            comparison.material.color.set(now.selected===now.comparisonIds?.[0]?"#c4b5fd":"#67e8f9");
+            const pair=now.entries.map(entry=>stateAt(entry.orbit,now.time));
+            replaceGeometry(separationLine,pair.length===2&&pair[0]&&pair[1]?[globeVector(pair[0].fixed),globeVector(pair[1].fixed)]:[]);
             replaceGeometry(comparison, other ? groundTrack(other.orbit, now.time, .25).flatMap(sample => sample.state ? [globeVector(eciToEcf(sample.state.position, angle))] : []) : []);
           }
           previousTrack = now.time;
@@ -229,6 +236,7 @@ export function EarthOrbitScene(props: Props) {
       orbitLine.visible = layers.trajectory && highlight.visible;
       trackLine.visible = layers.track && highlight.visible;
       comparison.visible = now.comparePair && layers.trajectory && !now.isolate;
+      separationLine.visible=now.comparePair&&!now.isolate&&separationLine.geometry.getAttribute("position")?.count===2;
       velocity.visible = layers.velocity && highlight.visible;
       grid.visible = layers.grid; equator.visible = layers.equator; axis.visible = layers.axis;
       atmosphere.visible = layers.atmosphere; sunlight.visible = layers.sunlight; ambient.intensity = layers.sunlight ? .45 : 2;
@@ -240,6 +248,7 @@ export function EarthOrbitScene(props: Props) {
         projected.copy(highlight.position).project(camera);
         const show = layers.labels && highlight.visible && projected.z < 1 && Math.abs(projected.x) < .92 && Math.abs(projected.y) < .92 && !isOccluded(highlight.position);
         label.current.style.visibility = show ? "visible" : "hidden";
+        label.current.style.color=now.comparePair?(now.selected===now.comparisonIds?.[0]?"#67e8f9":"#c4b5fd"):"#fde047";
         if (show) label.current.style.transform = `translate(${(projected.x + 1) * mount.clientWidth / 2 + 8}px, ${(1 - projected.y) * mount.clientHeight / 2 - 22}px)`;
       }
       renderer.render(scene, camera);

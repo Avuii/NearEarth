@@ -23,6 +23,8 @@ export const topics = [
     "Gwałtowne uwolnienie energii elektromagnetycznej. Maksymalny strumień rentgenowski GOES wyznacza klasy A, B, C, M i X.", "topic-flare"],
   ["space-weather", "Coronal mass ejection", "Koronalny wyrzut masy", "A large release of magnetized plasma from the Sun’s corona. Some ejecta encounter Earth.",
     "Duży wyrzut namagnesowanej plazmy z korony słonecznej. Część wyrzutów dociera do Ziemi.", "topic-cme"],
+  ["space-weather", "Solar energetic particles", "Słoneczne cząstki energetyczne", "High-energy particles associated with solar activity, observed by particle detectors.", "Cząstki o dużej energii związane z aktywnością słoneczną, obserwowane przez detektory cząstek.", "topic-sep"],
+  ["space-weather", "Interplanetary magnetic field", "Międzyplanetarne pole magnetyczne", "The magnetic field carried by solar wind. Bt describes its magnitude and Bz its north–south component.", "Pole magnetyczne przenoszone przez wiatr słoneczny. Bt opisuje moduł pola, a Bz jego składową północ–południe.", "topic-imf"],
   ["space-weather", "Solar wind", "Wiatr słoneczny", "A stream of plasma and embedded magnetic field leaving the Sun.",
     "Strumień plazmy i pola magnetycznego wypływający ze Słońca.", "topic-wind"],
   ["space-weather", "Geomagnetic storms and Kp", "Burze geomagnetyczne i Kp", "Kp summarizes planetary geomagnetic disturbance over three-hour intervals. Larger values indicate stronger disturbance.",

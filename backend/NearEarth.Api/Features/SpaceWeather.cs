@@ -25,21 +25,27 @@ public sealed class SpaceWeather(IHttpClientFactory clients, TimeProvider clock,
         ["arrivals"] = Donki + "WSAEnlilSimulations"
     };
 
-    public sealed record ProductData(JsonElement Value);
+    public sealed record ProductData(JsonElement Value, string? WindowStartUtc = null, string? WindowEndUtc = null);
     private readonly SourceCache<ProductData> cache = new(clock, snapshots);
 
-    public async Task<SourceSnapshot<JsonElement[]>> GetEventsAsync(string product, CancellationToken token)
+    public sealed record EventSnapshot(string SourceUrl, DateTimeOffset? RetrievedAtUtc, string Status,
+        JsonElement[]? Data, string? WindowStartUtc, string? WindowEndUtc);
+
+    public async Task<EventSnapshot> GetEventsAsync(string product, CancellationToken token)
     {
         var snapshot = await GetAsync(product, token);
+        var date = snapshot.RetrievedAtUtc?.UtcDateTime.Date;
         return new(snapshot.SourceUrl, snapshot.RetrievedAtUtc, snapshot.Status,
-            snapshot.Data?.Value.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.Object).Reverse().Take(100).Select(item =>
+            snapshot.Data?.Value.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.Object).Select(item =>
             {
-                // DONKI detail URLs are published separately. Return only the event fields the UI presents.
-                var fields = new[] { "flrID", "activityID", "sepID", "beginTime", "startTime", "eventTime", "peakTime", "classType",
-                    "link", "simulationID", "modelCompletionTime", "estimatedShockArrivalTime", "isEarthGB", "isEarthMinorImpact" };
+                var fields = new[] { "flrID", "activityID", "sepID", "beginTime", "startTime", "eventTime", "peakTime", "endTime", "classType",
+                    "link", "simulationID", "modelCompletionTime", "estimatedShockArrivalTime", "isEarthGB", "isEarthMinorImpact",
+                    "sourceLocation", "activeRegionNum", "catalog", "instruments", "linkedEvents", "cmeAnalyses", "cmeIDs", "impactList",
+                    "estimatedShockArrivalTimeUncertainty", "modelName", "au", "notificationID", "notificationURL", "speed", "energy", "particleType", "simulationOutputLinks", "estimatedDuration" };
                 return JsonSerializer.SerializeToElement(fields.Where(field => item.TryGetProperty(field, out _))
                     .ToDictionary(field => field, field => item.GetProperty(field)));
-            }).ToArray());
+            }).ToArray(), snapshot.Data?.WindowStartUtc ?? date?.AddDays(-7).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            snapshot.Data?.WindowEndUtc ?? date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
     }
 
     public Task<SourceSnapshot<ProductData>> GetAsync(string product, CancellationToken token)
@@ -69,7 +75,7 @@ public sealed class SpaceWeather(IHttpClientFactory clients, TimeProvider clock,
             if (payload.RootElement.ValueKind != expected)
                 throw new FormatException("Unexpected product shape.");
             return new ProductData(product is "wind" or "magnetic" ? SelectSolarWind(payload.RootElement, product)
-                : payload.RootElement.Clone());
+                : payload.RootElement.Clone(), isNasa ? start : null, isNasa ? end : null);
         }, logger, token);
     }
 
@@ -105,7 +111,7 @@ public sealed class SpaceWeather(IHttpClientFactory clients, TimeProvider clock,
         var selected = rows.EnumerateArray().Where(row => row.ValueKind == JsonValueKind.Object &&
                 row.TryGetProperty("active", out var flag) && flag.ValueKind == JsonValueKind.True &&
                 row.TryGetProperty("time_tag", out var time) && time.ValueKind == JsonValueKind.String)
-            .OrderByDescending(row => row.GetProperty("time_tag").GetString(), StringComparer.Ordinal).Take(180);
+            .OrderByDescending(row => row.GetProperty("time_tag").GetString(), StringComparer.Ordinal).Take(1440);
         return JsonSerializer.SerializeToElement(selected.Select(row => fields.Where(field => row.TryGetProperty(field, out _))
             .ToDictionary(field => field, field => row.GetProperty(field))).ToArray());
     }

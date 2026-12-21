@@ -20,6 +20,7 @@ import type { DashboardNeoItem } from "../types/dashboard";
 import type { Language } from "../lib/i18n";
 import { readAsteroidElements, eccentricAnomaly, loadAsteroidOrbit, type AsteroidElements } from "../features/asteroid-orbit-data";
 import { tr } from "../features/shared";
+import { asteroidVisualRadius, normalizeAsteroidGeometry, asteroidMarkerSize } from "../features/asteroid-visual-scale";
 import sunTexture from "../assets/2k_sun.jpg";
 import sunFlareTexture from "../assets/glow.png";
 import mercuryTexture from "../assets/2k_mercury.jpg";
@@ -113,7 +114,7 @@ type AsteroidRecord = {
   id: string;
   label: string;
   group: THREE.Group;
-  mesh: THREE.Object3D;
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   orbitAU: number;
   orbitalPeriodDays: number;
   eccentricity: number;
@@ -122,6 +123,9 @@ type AsteroidRecord = {
   initialAngle: number;
   details: () => string[];
   elements?: AsteroidElements;
+  marker: THREE.Sprite;
+  labelSprite: THREE.Sprite;
+  orbitLine: THREE.Line;
 };
 
 type NormalizedAsteroid = {
@@ -877,6 +881,8 @@ function SolarSystemScene({
 
   const [hoverData, setHoverData] = useState<HoverData | null>(null);
   const [selectedData, setSelectedData] = useState<HoverData | null>(null);
+  const selectedDataRef=useRef(selectedData);
+  selectedDataRef.current=selectedData;
   const [isPaused, setIsPaused] = useState(false);
   const [speedValue, setSpeedValue] = useState(DEFAULT_SPEED);
   const [zoomValue, setZoomValue] = useState(100);
@@ -947,7 +953,7 @@ function SolarSystemScene({
     controls.enableDamping = true;
     controls.dampingFactor = 0.055;
     controls.enablePan = true;
-    controls.minDistance = 2.5;
+    controls.minDistance = normalizedAsteroids.some(item=>item.id===selectedDataRef.current?.id) ? .12 : 2.5;
     controls.maxDistance = 420;
     controls.target.set(0, 0, 0);
     if(lastViewRef.current){camera.position.copy(lastViewRef.current.position);controls.target.copy(lastViewRef.current.target);controls.update();}
@@ -1234,10 +1240,10 @@ function SolarSystemScene({
       asteroidLines.push(orbit);
 
       const asteroidGroup = new THREE.Group();
-      const geometry = new THREE.DodecahedronGeometry(
-        0.13 + Math.min(asteroid.diameterM / 1600, 1) * 0.18,
-        0
-      );
+      const geometry = new THREE.DodecahedronGeometry(1, 0);
+      geometry.scale(1.15, .78, 1);
+      normalizeAsteroidGeometry(geometry);
+      const modelRadius = asteroidVisualRadius(asteroid.diameterM);
 
       const material = new THREE.MeshStandardMaterial({
         map: textures.asteroid,
@@ -1251,7 +1257,7 @@ function SolarSystemScene({
       });
 
       const mesh = new THREE.Mesh(geometry, material);
-      mesh.scale.set(1.15, 0.78, 1);
+      mesh.scale.setScalar(modelRadius);
 
       mesh.userData = {
         id: asteroid.id,
@@ -1266,24 +1272,29 @@ function SolarSystemScene({
         ],
       };
 
-      asteroidGroup.add(mesh);
+      const marker=new THREE.Sprite(new THREE.SpriteMaterial({map:textures.sunFlare, color:watchedIds.includes(asteroid.id)?"#fde047":asteroid.isPHA?"#fb7185":"#a5e8ff", transparent:true, depthWrite:false}));
+      marker.userData=mesh.userData;
+      asteroidGroup.add(mesh, marker);
       if(asteroid.elements){
         const elements=asteroid.elements;
         const anomaly=eccentricAnomaly(degToRad(elements.meanAnomaly)+((referenceTime-elements.epoch)/86400000+simulationDaysRef.current)/elements.period*2*Math.PI,elements.e);
         asteroidGroup.position.copy(orbitPosition(elements.a,elements.e,elements.i,elements.node,anomaly,elements.perihelion));
       }
       const asteroidLabel=createLabelSprite(asteroid.name);
-      asteroidLabel.position.set(0,.5,0);
+      asteroidLabel.position.set(0,modelRadius*2,0);
       asteroidLabel.scale.multiplyScalar(.5);
       asteroidGroup.add(asteroidLabel);
       scene.add(asteroidGroup);
-      interactive.push(mesh);
+      interactive.push(mesh,marker);
 
       asteroidRecords.push({
         id: asteroid.id,
         label: asteroid.name,
         group: asteroidGroup,
         mesh,
+        marker,
+        labelSprite: asteroidLabel,
+        orbitLine: orbit,
         orbitAU: asteroid.orbitAU,
         orbitalPeriodDays: period,
         eccentricity: asteroid.eccentricity,
@@ -1490,6 +1501,18 @@ function SolarSystemScene({
         asteroid.group.position.copy(position);
         asteroid.mesh.rotation.x += deltaSeconds * 0.24;
         asteroid.mesh.rotation.y += deltaSeconds * 0.18;
+        const distance=camera.position.distanceTo(position);
+        const selected=selectedDataRef.current?.id===asteroid.id;
+        const markerSize=asteroidMarkerSize(distance,camera.fov,renderer.domElement.clientHeight,selected);
+        asteroid.marker.scale.set(markerSize,markerSize,1);
+        asteroid.marker.visible=markerSize>asteroid.mesh.scale.x*2;
+        asteroid.marker.material.opacity=selected ? .95 : .65;
+        asteroid.mesh.material.emissiveIntensity=selected ? .55 : .18;
+        asteroid.labelSprite.visible=selected;
+        asteroid.labelSprite.position.y=Math.max(asteroid.mesh.scale.x*2,markerSize);
+        const labelWidth=asteroidMarkerSize(distance,camera.fov,renderer.domElement.clientHeight,true)*12;
+        asteroid.labelSprite.scale.set(labelWidth,labelWidth*.215,1);
+        (asteroid.orbitLine.material as THREE.LineDashedMaterial).opacity=selected ? .65 : .18;
       });
       orbitLinesRef.current.forEach(line=>line.visible=trajectoriesRef.current);
 
@@ -1624,6 +1647,7 @@ function SolarSystemScene({
 
     if (!camera || !controls) return;
 
+    controls.minDistance = 2.5;
     camera.position.set(0, compact ? 22 : fullscreen ? 96 : 88, compact ? 40 : fullscreen ? 158 : 176);
     controls.target.set(0, 0, 0);
     controls.update();
@@ -1668,8 +1692,9 @@ function SolarSystemScene({
 
       const isAsteroid = Boolean(asteroidRecord);
 
+      controls.minDistance = isAsteroid ? .12 : 2.5;
       const distance = isAsteroid
-        ? 2.8
+        ? .45
         : Math.max(4.2, sceneDistanceAU(record.orbitAU) * 0.045);
 
       camera.position.copy(
@@ -1692,10 +1717,11 @@ function SolarSystemScene({
         });
       }
 
-      setFollowMode(follow ? id : null);
+      setFollowMode(follow || isAsteroid ? id : null);
       return;
     }
 
+    controls.minDistance = 2.5;
     const object = interactiveRef.current.find((item) => item.userData?.id === id);
 
     if (!object) return;
@@ -1959,7 +1985,7 @@ function SolarSystemScene({
       )}
 
       {(fullscreen||compact) && selectedData && (
-        <div className="absolute bottom-3 right-3 z-20 w-[340px] max-w-[calc(100%-1.5rem)] rounded-2xl border border-white/10 bg-background/80 p-4 shadow-2xl backdrop-blur-xl sm:bottom-5 sm:right-5 sm:max-w-[calc(100%-2.5rem)]">
+        <div className={"absolute bottom-3 right-3 z-20 w-[340px] max-w-[calc(100%-1.5rem)] rounded-2xl border border-white/10 bg-background/80 p-4 shadow-2xl backdrop-blur-xl sm:bottom-5 sm:right-5 sm:max-w-[calc(100%-2.5rem)]"+(compact?" asteroid-compact-details":"")}>
           <div className="mb-3 flex items-start justify-between gap-3">
             <div>
               <p className="text-lg font-semibold text-foreground">
@@ -1975,7 +2001,7 @@ function SolarSystemScene({
               variant="ghost"
               size="icon"
               className="h-8 w-8"
-              onClick={() => setSelectedData(null)}
+              onClick={() => {setSelectedData(null);setFollowMode(null);}}
             >
               <X className="h-4 w-4" />
             </Button>

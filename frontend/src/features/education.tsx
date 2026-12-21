@@ -56,50 +56,6 @@ export function Education({ lang, section }: { lang: Language; section: string }
   </div>;
 }
 
-const densityProfile = [[100, 5.604e-7], [200, 2.541e-10], [300, 1.916e-11], [400, 2.803e-12], [600, 1.137e-13]] as const;
-const standardAtmosphereUrl = "https://ntrs.nasa.gov/citations/19770009539";
-function densityAt(altitude: number) {
-  const upper = densityProfile.findIndex(([height]) => height >= altitude);
-  if (upper === 0) return densityProfile[0][1];
-  const [a, first] = densityProfile[upper - 1];
-  const [b, last] = densityProfile[upper];
-  return Math.exp(Math.log(first) + (Math.log(last) - Math.log(first)) * (altitude - a) / (b - a));
-}
-
-export function Atmosphere({ lang }: { lang: Language }) {
-  const [altitude, setAltitude] = useState(400);
-  const [speed, setSpeed] = useState("7.5");
-  const [ratio, setRatio] = useState("");
-  const density = densityAt(altitude);
-  const hasInputs = Number(speed) > 0 && Number(speed) <= 20 && Number(ratio) > 0 && Number(ratio) <= 100;
-  const drag = hasInputs ? 0.5 * density * Math.pow(1000 * Number(speed), 2) * Number(ratio) : null;
-  return <div className="space-y-5">
-    <PageTitle title={tr(lang, "Atmospheric environment", "Środowisko atmosferyczne")}
-      description={tr(lang, "Explore a static thermosphere reference and estimate drag for an explicitly specified spacecraft scenario.",
-        "Przeanalizuj statyczny profil termosfery oraz oszacuj opór dla jawnie określonego scenariusza satelity.")} />
-    <Series title={tr(lang, "Model reference density versus altitude (km)", "Gęstość modelowa względem wysokości (km)")} unit="log₁₀(kg/m³)"
-      rows={Array.from({ length: 51 }, (_, i) => ({ label: 100 + i * 10, value: Math.log10(densityAt(100 + i * 10)) }))} />
-    <Card className={panelClass}>
-      <label className="grid max-w-md gap-2">{tr(lang, "Geometric altitude", "Wysokość geometryczna")} · {altitude} km
-        <input type="range" min={100} max={600} value={altitude} onChange={event => setAltitude(Number(event.target.value))} />
-      </label>
-      <p>{tr(lang, "Reference density", "Gęstość referencyjna")} {density.toExponential(3)} kg/m³</p>
-      <div className="flex flex-wrap gap-3">
-        <label className="grid gap-1 text-sm">{tr(lang, "Atmospheric-relative speed (km/s)", "Prędkość względem atmosfery (km/s)")}
-          <input className={inputClass} type="number" min={0} max={20} step="any" value={speed} onChange={event => setSpeed(event.target.value)} /></label>
-        <label className="grid gap-1 text-sm">Cᴅ A / m (m²/kg)
-          <input className={inputClass} type="number" min={0} max={100} step="any" value={ratio} onChange={event => setRatio(event.target.value)} /></label>
-      </div>
-      <p>{drag === null ? tr(lang, "Enter a valid speed and drag area-to-mass coefficient.", "Podaj poprawną prędkość i współczynnik Cᴅ A / m.")
-        : tr(lang, "Instantaneous drag acceleration ", "Chwilowe przyspieszenie oporu ") + drag.toExponential(3) + " m/s²"}</p>
-      <p className="text-sm text-muted-foreground">{tr(lang,
-        "Density is interpolated logarithmically between reference altitudes. Solar and geomagnetic activity can heat and expand the thermosphere, raising density and drag at a fixed altitude. This static reference has no date or location inputs.",
-        "Gęstość interpolowano logarytmicznie między wysokościami referencyjnymi. Aktywność słoneczna i geomagnetyczna może ogrzać i rozszerzyć termosferę, zwiększając gęstość i opór na danej wysokości. Profil statyczny nie ma wejścia daty ani lokalizacji.")}</p>
-      <a className={linkClass} href={standardAtmosphereUrl} target="_blank" rel="noreferrer">U.S. Standard Atmosphere, 1976</a>
-    </Card>
-  </div>;
-}
-
 function FlybyExercise({ lang }: { lang: Language }) {
   const [altitude, setAltitude] = useState(10000);
   const [speed, setSpeed] = useState(15);

@@ -26,7 +26,7 @@ async function waitForVite() {
   throw new Error("Could not start local Vite test server on port 5180");
 }
 
-test("responsive navigation, source errors, catalog search, watchlist, localization and pass rules", { timeout: 180000 }, async () => {
+test("responsive navigation, source errors, catalog search, watchlist, localization and pass rules", { timeout: 360000 }, async () => {
   const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "5180", "--strictPort"], {
     env: { ...process.env, VITE_API_URL: origin }, stdio: "ignore", windowsHide: true
   });
@@ -44,6 +44,7 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     let plannedIds;
     let sceneSize;
     let jplLookups = 0;
+    let auroraAvailable=false;
     page.on("pageerror", error => errors.push(error.message));
     await page.clock.setFixedTime(clock);
     await page.addInitScript(() => {
@@ -63,6 +64,7 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
           velocityKilometersPerSecond: 15, diameterAverageMeters: 1000, orbitingBody: "Earth",
           isPotentiallyHazardous: false }],
       } });
+      if (url.pathname === "/api/satellites/25545") return route.fulfill({ json: { ...snapshot, data: {...iss,noradId:25545,name:"Test satellite B",meanAnomaly:iss.meanAnomaly+4} } });
       if (url.pathname === "/api/satellites/25544") return route.fulfill({ json: { ...snapshot, data: iss } });
       if (url.pathname === "/api/neos/2000433") return route.fulfill({json:{id:"2000433",name:"433 Eros",orbital_data:{semi_major_axis:"1.458",eccentricity:"0.223",inclination:"10.8",ascending_node_longitude:"304",perihelion_argument:"178",mean_anomaly:"120",epoch_osculation:"2461200.5",orbital_period:"643"}}});
       if (url.pathname === "/api/satellites/search") {
@@ -91,6 +93,16 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
         submittedSpeed = settings.alertMinimumVelocityKmS;
         submittedDays = settings.alertUpcomingWithinDays;
         return route.fulfill({ json: { id: "test-email-subscription", settings, enabled: true, checkIntervalMinutes: 15 } });
+      }
+      if (url.pathname === "/api/space-weather/wind" || url.pathname === "/api/space-weather/magnetic") return route.fulfill({json:{...snapshot,sourceUrl:"https://services.swpc.noaa.gov/json/rtsw/",data:Array.from({length:36},(_,index)=>({time_tag:new Date(clock.getTime()-index*600000).toISOString(),active:true,overall_quality:0,proton_speed:420+index,proton_density:3+index/10,proton_temperature:100000+index*100,bt:5+index/10,bz_gsm:index%2===0?2:-2}))}});
+      if (url.pathname === "/api/space-weather/kp") return route.fulfill({json:{...snapshot,data:[{time_tag:clock.toISOString(),Kp:3}]}});
+      if (url.pathname === "/api/space-weather/aurora"&&auroraAvailable) return route.fulfill({json:{...snapshot,data:{"Observation Time":clock.toISOString(),"Forecast Time":clock.toISOString(),coordinates:[[21,52,42],[359,77,70],[0,90,20],[180,-70,50]]}}});
+      if (["/api/space-weather/flares","/api/space-weather/cmes","/api/space-weather/particles","/api/space-weather/arrivals"].includes(url.pathname)){
+        const cmeId="2026-11-29T10:00:00-CME-001";
+        const data=url.pathname.endsWith("flares")?Array.from({length:7},(_,i)=>({flrID:"FLR-"+i,beginTime:new Date(clock.getTime()-i*60000).toISOString(),classType:"M1.2",peakTime:clock.toISOString(),sourceLocation:"N10W20"})):
+          url.pathname.endsWith("cmes")?[{activityID:cmeId,startTime:"2026-11-29T10:00:00Z",cmeAnalyses:[{isMostAccurate:true,speed:650,longitude:10,latitude:20,halfAngle:30,type:"C"}]}]:
+          url.pathname.endsWith("arrivals")?[{simulationID:1,modelCompletionTime:"2026-11-29T11:00:00Z",estimatedShockArrivalTime:"2026-11-30T12:00:00Z",cmeIDs:[{activityID:cmeId}]},{simulationID:2,modelCompletionTime:"2026-11-28T11:00:00Z",estimatedShockArrivalTime:"2026-11-29T12:00:00Z",cmeIDs:[{activityID:cmeId}]},{simulationID:3,modelCompletionTime:"2026-11-29T11:00:00Z",isEarthGB:false,isEarthMinorImpact:false}]:[];
+        return route.fulfill({json:{...snapshot,sourceUrl:"https://ccmc.gsfc.nasa.gov/DONKI-API/get/",windowStartUtc:"2026-11-22",windowEndUtc:"2026-11-29",data}});
       }
       if (url.pathname === "/api/space-weather/kp-archive") {
         return route.fulfill({ json: { ...snapshot, sourceUrl: "https://kp.gfz.de/en/data", data: [
@@ -138,7 +150,28 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     await orbitCard.getByRole("link",{name:"Open asteroid explorer"}).waitFor();
     assert.match(await orbitCard.getByRole("link",{name:"Open asteroid explorer"}).getAttribute("href"),/focus=2000433/);
     await orbitCard.getByRole("button",{name:"Satellites",exact:true}).click();
-    await orbitCard.locator('canvas[aria-label="Earth orbit visualization"]').waitFor();
+    const compactExplorer=orbitCard.locator(".satellite-explorer");
+    const compactCanvas=compactExplorer.locator('canvas[aria-label="Earth orbit visualization"]');
+    await compactCanvas.scrollIntoViewIfNeeded();
+    await compactExplorer.getByText("Rendered markers 240 / 240",{exact:false}).waitFor();
+    assert.equal(await compactExplorer.getByLabel("CelesTrak group").inputValue(),"overview");
+    await compactExplorer.getByLabel("Search orbital objects").fill("25544");
+    await compactExplorer.getByRole("button",{name:"Search",exact:true}).click();
+    await compactExplorer.locator(".explorer-results button").first().click();
+    await compactExplorer.getByRole("button",{name:"Pause",exact:true}).click();
+    await compactExplorer.getByRole("button",{name:"Follow object",exact:true}).click();
+    await compactCanvas.evaluate(canvas=>canvas.dataset.qaIdentity="same-canvas");
+    await compactExplorer.getByRole("button",{name:"Fullscreen",exact:true}).click();
+    await compactExplorer.getByRole("button",{name:"Split View",exact:true}).waitFor();
+    await compactExplorer.getByRole("button",{name:"Split View",exact:true}).click();
+    await compactExplorer.getByRole("img",{name:"Predicted and past ground track"}).waitFor();
+    assert.equal(await compactCanvas.getAttribute("data-qa-identity"),"same-canvas");
+    assert.equal(await compactExplorer.getByRole("button",{name:"Stop following"}).getAttribute("aria-pressed"),"true");
+    await compactExplorer.getByRole("button",{name:"Exit fullscreen",exact:true}).click();
+    await compactExplorer.getByRole("button",{name:"Play",exact:true}).waitFor();
+    assert.equal(await compactCanvas.getAttribute("data-qa-identity"),"same-canvas");
+    assert.match(await compactExplorer.getByRole("link",{name:"Open satellite explorer"}).getAttribute("href"),/id=25544/);
+    if(process.env.NEAREARTH_QA_DIR)await compactCanvas.screenshot({path:path.join(process.env.NEAREARTH_QA_DIR,"compact-satellite.png")});
     await orbitCard.getByRole("button",{name:"Asteroids",exact:true}).click();
     await orbitCard.getByLabel("Select asteroid").waitFor();
     await page.setViewportSize({ width: 375, height: 812 });
@@ -175,11 +208,18 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     await page.getByRole("button", { name: "Calculate" }).click();
     await page.getByRole("button", { name: "Set in-app reminder" }).first().click();
     await page.getByRole("button", { name: "Reminder set" }).waitFor();
+    await page.getByRole("switch",{name:"Advanced NORAD input"}).click();
     await page.getByRole("textbox", { name: "NORAD IDs (comma-separated)" }).fill("25544,999999999");
     await page.getByRole("button", { name: "Calculate" }).click();
     await page.getByText(/IDs missing from the selected group.*999999999/).waitFor();
-    await page.getByText(/ISS \(ZARYA\) · NORAD 25544/).first().waitFor();
+    await page.locator(".pass-card").getByRole("heading",{name:"ISS (ZARYA)"}).first().waitFor();
+    await page.locator(".pass-card").getByText("NORAD 25544",{exact:true}).first().waitFor();
     assert.equal(plannedIds, "25544,999999999");
+    await page.locator(".pass-card").getByRole("button",{name:"Sky trajectory"}).first().click();
+    await page.getByRole("img",{name:"Polar sky plot of the predicted pass"}).waitFor();
+    await page.getByRole("button",{name:"Ground track",exact:true}).click();
+    await page.getByRole("img",{name:"Predicted and past ground track"}).waitFor();
+    if(process.env.NEAREARTH_QA_DIR){await page.setViewportSize({width:1440,height:900});await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:path.join(process.env.NEAREARTH_QA_DIR,"pass-planner.png")});await page.setViewportSize({width:375,height:812});}
     await page.goto(origin + "/#/alerts/rules");
     await page.getByRole("heading", { name: "In-app rules" }).waitFor();
     await page.getByRole("spinbutton", { name: "Minimum estimated Kp" }).fill("5");
@@ -324,13 +364,13 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     await page.emulateMedia({ reducedMotion: "reduce" });
     assert.equal(await pulse.evaluate(node => getComputedStyle(node).animationName), "none");
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    assert.equal(await page.locator(".education-topic-card svg[role=img]").count(), 6);
+    assert.equal(await page.locator(".education-topic-card svg[role=img]").count(), 8);
     await page.goto(origin + "/#/education/orbits");
     await page.locator('[data-illustration-id="topic-regimes"]').waitFor();
     assert.equal(await page.locator(".education-topic-card svg[role=img]").count(), 4);
     await page.goto(origin + "/#/education/glossary");
     await page.locator('[data-illustration-id="topic-neo"]').waitFor();
-    assert.equal(await page.locator(".education-topic-card svg[role=img]").count(), 16);
+    assert.equal(await page.locator(".education-topic-card svg[role=img]").count(), 18);
     const definitionIds = await page.locator(".education-illustration defs [id]").evaluateAll(nodes => nodes.map(node => node.id));
     assert.equal(new Set(definitionIds).size, definitionIds.length);
     await page.goto(origin + "/#/education/lab");
@@ -373,7 +413,56 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
       await page.screenshot({ path: path.join(process.env.NEAREARTH_QA_DIR, "orbital-lab.png") });
       await page.setViewportSize({ width: 375, height: 812 });
     }
+    await page.goto(origin + "/#/space-weather/solar");
+    await page.getByRole("heading",{name:"Solar Activity",exact:true}).waitFor();
+    await page.locator(".solar-wind-charts .space-chart-plot").first().waitFor();
+    await page.locator(".solar-magnetic-charts .space-chart-plot").first().waitFor();
+    assert.equal(await page.locator(".solar-wind-charts .space-chart-plot").count(),3);
+    assert.equal(await page.locator(".solar-magnetic-charts .space-chart-plot").count(),2);
+    await page.getByRole("button",{name:"24 h",exact:true}).click();
+    await page.getByText(/Partial coverage/).first().waitFor();
+    await page.getByRole("button",{name:"Expand Solar wind speed"}).click();
+    await page.getByRole("dialog").waitFor();
+    await page.getByRole("button",{name:"Close chart"}).click();
+    await page.locator(".solar-event-table").waitFor();
+    await page.getByRole("button",{name:"CME",exact:true}).click();
+    await page.locator(".solar-event-table").getByRole("button",{name:"Details"}).click();
+    await page.locator(".solar-detail-panel").getByText("30 °",{exact:true}).waitFor();
+    await page.getByRole("button",{name:/Archived model predictions/}).click();
+    await page.locator(".solar-model-group").first().waitFor();
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    if(process.env.NEAREARTH_QA_DIR){await page.setViewportSize({width:1440,height:900});await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:path.join(process.env.NEAREARTH_QA_DIR,"solar-activity.png")});await page.setViewportSize({width:375,height:812});}
+    await page.goto(origin + "/#/space-weather/atmosphere");
+    await page.getByRole("heading",{name:"Atmospheric Drag Simulator"}).waitFor();
+    await page.getByLabel("Educational presets").selectOption("3u");
+    await page.getByRole("img",{name:"Drag acceleration vs altitude (km)"}).waitFor();
+    if(process.env.NEAREARTH_QA_DIR){await page.setViewportSize({width:1440,height:900});await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:path.join(process.env.NEAREARTH_QA_DIR,"atmospheric-drag.png")});await page.setViewportSize({width:375,height:812});}
+    await page.goto(origin + "/#/satellites/conjunctions");
+    await page.getByRole("heading",{name:"Orbital Conjunction Analyzer"}).waitFor();
+    await page.getByLabel(/Second NORAD ID/).fill("25545");
+    await page.getByRole("button",{name:"Compare",exact:true}).click();
+    await page.getByRole("heading",{name:"Separation profile"}).waitFor({timeout:30000});
+    await page.getByRole("button",{name:"Go to TCA"}).click();
+    const conjunctionPlot=page.getByRole("img",{name:"Geometric separation (UTC)"});
+    await conjunctionPlot.scrollIntoViewIfNeeded();
+    const simulationClock=page.locator(".satellite-explorer .explorer-timeline time");
+    await simulationClock.waitFor();
+    const originalTime=await simulationClock.innerText();
+    const plotBounds=await conjunctionPlot.locator(".recharts-cartesian-grid").boundingBox();
+    assert.ok(plotBounds);
+    await page.mouse.click(plotBounds.x+plotBounds.width*.23,plotBounds.y+plotBounds.height*.45);
+    await page.waitForFunction(time=>document.querySelector(".satellite-explorer .explorer-timeline time")?.textContent!==time,originalTime);
+    await page.getByRole("button",{name:/Follow B/}).click();
+    await page.locator('canvas[aria-label="Earth orbit visualization"]').waitFor();
+    if(process.env.NEAREARTH_QA_DIR){await page.setViewportSize({width:1440,height:900});await page.locator(".satellite-explorer").scrollIntoViewIfNeeded();await page.locator(".satellite-explorer").screenshot({path:path.join(process.env.NEAREARTH_QA_DIR,"conjunction.png")});await page.setViewportSize({width:375,height:812});}
+    auroraAvailable=true;
     await page.goto(origin + "/#/space-weather/aurora");
+    await page.getByText("42 / 100",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Northern hemisphere",exact:true}).click();
+    assert.equal(await page.getByRole("button",{name:"Northern hemisphere",exact:true}).getAttribute("aria-pressed"),"true");
+    if(process.env.NEAREARTH_QA_DIR){await page.setViewportSize({width:1440,height:900});await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:path.join(process.env.NEAREARTH_QA_DIR,"aurora.png")});await page.setViewportSize({width:375,height:812});}
+    auroraAvailable=false;
+    await page.reload();
     await page.getByText("The data source is currently unavailable.").waitFor();
     await page.getByRole("button", { name: "Switch to Polish" }).click();
     await page.getByText("Źródło danych jest obecnie niedostępne.").waitFor();

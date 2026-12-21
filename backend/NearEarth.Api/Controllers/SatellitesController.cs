@@ -25,7 +25,7 @@ public sealed class SatellitesController(SatelliteCatalog catalog) : ControllerB
         int sceneSize = 0)
     {
         var includedLayers = layers?.Split(',').ToHashSet(StringComparer.Ordinal);
-        if (!SatelliteCatalog.Groups.Contains(group) || q?.Length > 100 || page is < 1 or > 10000 ||
+        if (!SatelliteCatalog.SupportsGroup(group) || q?.Length > 100 || page is < 1 or > 10000 ||
             size is < 1 or > 250 || sceneSize is < 0 or > 2000 || sort is not ("name" or "id" or "epoch" or "inclination") ||
             regime is not (null or "LEO" or "MEO" or "GEO" or "HEO" or "Other") ||
             objectType is not (null or "payload" or "rocket" or "debris" or "unknown") ||
@@ -75,7 +75,17 @@ public sealed class SatellitesController(SatelliteCatalog catalog) : ControllerB
         {
             var ordered = filtered.OrderBy(item => item.NoradId).ToArray();
             var count = Math.Min(sceneSize, ordered.Length);
-            sceneItems = Enumerable.Range(0, count).Select(i => ordered[(int)((long)i * ordered.Length / count)]).ToArray();
+            if (group == SatelliteCatalog.OverviewGroup && metadataSource?.Data is { } classifications)
+            {
+                var representatives = ordered.GroupBy(item => classifications.GetValueOrDefault(item.NoradId)?.ObjectType ?? "unknown")
+                    .Select(items => items.First()).Take(count).ToArray();
+                var selected = representatives.Select(item => item.NoradId).ToHashSet();
+                var remaining = ordered.Where(item => !selected.Contains(item.NoradId)).ToArray();
+                var remainingCount = count - representatives.Length;
+                sceneItems = representatives.Concat(Enumerable.Range(0, remainingCount)
+                    .Select(i => remaining[(int)((long)i * remaining.Length / remainingCount)])).ToArray();
+            }
+            else sceneItems = Enumerable.Range(0, count).Select(i => ordered[(int)((long)i * ordered.Length / count)]).ToArray();
         }
         var density = new int[5][];
         for (var i = 0; i < density.Length; i++) density[i] = new int[9];
@@ -96,6 +106,8 @@ public sealed class SatellitesController(SatelliteCatalog catalog) : ControllerB
                 .Select(item => launches.GetValueOrDefault(item.NoradId)?.LaunchDate)
                 .Where(date => date?.Length >= 10 && DateOnly.TryParseExact(date[..10], "yyyy-MM-dd", out _))
                 .GroupBy(date => date![..4]).OrderBy(g => g.Key).ToDictionary(g => g.Key, g => g.Count()) : null,
+            classification = metadata ? filtered.GroupBy(item => metadataSource?.Data?.GetValueOrDefault(item.NoradId)?.ObjectType ?? "unknown")
+                .ToDictionary(g => g.Key, g => g.GroupBy(item => item.Regime).ToDictionary(regime => regime.Key, regime => regime.Count())) : null,
             distribution = filtered.GroupBy(item => item.Regime).ToDictionary(g => g.Key, g => g.Count()),
             inclination = filtered.GroupBy(item => InclinationBand(item.Inclination))
                 .OrderBy(g => g.Key).ToDictionary(g => $"{g.Key * 20}–{(g.Key + 1) * 20}", g => g.Count()),
@@ -113,7 +125,7 @@ public sealed class SatellitesController(SatelliteCatalog catalog) : ControllerB
     public async Task<IActionResult> Detail(int id, CancellationToken token, string? group = null, bool metadata = false)
     {
         group ??= id == 25544 ? "stations" : "active";
-        if (!SatelliteCatalog.Groups.Contains(group)) return BadRequest();
+        if (!SatelliteCatalog.SupportsGroup(group)) return BadRequest();
         var snapshot = await catalog.GetAsync(group, token);
         if (snapshot.Data is null)
             return StatusCode(503, new { snapshot.SourceUrl, snapshot.RetrievedAtUtc, snapshot.Status });
