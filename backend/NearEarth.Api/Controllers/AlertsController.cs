@@ -90,7 +90,7 @@ public class AlertsController : ControllerBase
                 sources["NASA NeoWs"] = dashboard.Status;
                 alerts.AddRange(_alertEvaluationService.Evaluate(dashboard, settings, now));
             }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or System.Text.Json.JsonException) { sources["NASA NeoWs"] = "unavailable"; }
+            catch (Exception ex) when (!token.IsCancellationRequested && ex is HttpRequestException or IOException or System.Text.Json.JsonException or OperationCanceledException) { sources["NASA NeoWs"] = "unavailable"; }
         }
         if (settings.MinimumKp is double threshold)
         {
@@ -116,6 +116,6 @@ public class AlertsController : ControllerBase
     [HttpGet("history")]
     public IActionResult GetHistory()
     {
-        return Ok(_historyService.GetHistory());
+        return Ok(_historyService.GetHistory().Where(alert => alert.RuleType != AlertRuleType.SatellitePass));
     }
 }

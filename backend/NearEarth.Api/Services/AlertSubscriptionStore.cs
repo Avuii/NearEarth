@@ -13,6 +13,7 @@ public class AlertSubscription
     public DateTime? LastCheckedAtUtc { get; set; }
     public DateTime? LastSentAtUtc { get; set; }
     public string? LastError { get; set; }
+    public List<SatellitePassReminder> PassReminders { get; set; } = [];
 }
 
 public class AlertSubscriptionStore
@@ -65,6 +66,7 @@ public class AlertSubscriptionStore
                 subscription.LastSentAtUtc = null;
                 subscription.LastCheckedAtUtc = null;
                 subscription.LastError = null;
+                subscription.PassReminders.Clear();
             }
             subscription.Settings = AlertStorage.Copy(settings);
             subscription.Settings.StartDate = null;
@@ -96,7 +98,107 @@ public class AlertSubscriptionStore
         lock (_lock)
         {
             return AlertStorage.Copy(_subscriptions.Where(item => item.Enabled &&
+                (item.Settings.HasAsteroidRules() || item.Settings.HasWeatherRules()) &&
                 NextCheckAt(item, nowUtc, interval) <= nowUtc).ToList());
+        }
+    }
+
+    public SatellitePassReminder? SchedulePass(Guid subscriptionId, SatellitePassReminderRequest request, DateTime nowUtc)
+    {
+        var rise = request.RiseAtUtc.UtcDateTime;
+        if (request.NoradId is < 1 or > 999999999 || string.IsNullOrWhiteSpace(request.Name) ||
+            request.Name.Length > 120 || request.Name.Any(char.IsControl) || rise <= nowUtc || rise > nowUtc.AddDays(30)) return null;
+        lock (_lock)
+        {
+            var next = AlertStorage.Copy(_subscriptions);
+            var subscription = next.Find(item => item.Id == subscriptionId && item.Enabled);
+            if (subscription is null) return null;
+            var minute = (request.RiseAtUtc.ToUnixTimeMilliseconds() + 30000) / 60000;
+            var id = $"satellite-pass-{request.NoradId}-{minute}";
+            var existing = subscription.PassReminders.Find(item => item.Id == id);
+            if (existing is { Status: "pending" or "sent" }) return AlertStorage.Copy(existing);
+            if (subscription.PassReminders.Count(item => item.Status == "pending" && item.RiseAtUtc > nowUtc) >= 20) return null;
+
+            subscription.PassReminders.RemoveAll(item => item.Id == id || item.RiseAtUtc < nowUtc.AddDays(-30));
+            var reminder = new SatellitePassReminder
+            {
+                Id = id,
+                NoradId = request.NoradId,
+                Name = request.Name.Trim(),
+                Language = subscription.Settings.Language,
+                RiseAtUtc = rise,
+                NextAttemptAtUtc = rise.AddMinutes(-30) > nowUtc ? rise.AddMinutes(-30) : nowUtc
+            };
+            subscription.PassReminders.Add(reminder);
+            Commit(next);
+            SignalChange();
+            return AlertStorage.Copy(reminder);
+        }
+    }
+
+    public bool CancelPass(Guid subscriptionId, string reminderId)
+    {
+        lock (_lock)
+        {
+            var next = AlertStorage.Copy(_subscriptions);
+            var reminder = next.Find(item => item.Id == subscriptionId)?.PassReminders.Find(item => item.Id == reminderId);
+            if (reminder is null || reminder.Status != "pending") return false;
+            reminder.Status = "cancelled";
+            Commit(next);
+            SignalChange();
+            return true;
+        }
+    }
+
+    public List<AlertSubscription> GetDuePassReminders(DateTime nowUtc)
+    {
+        lock (_lock)
+        {
+            var due = AlertStorage.Copy(_subscriptions.Where(item => item.Enabled && item.PassReminders.Any(reminder =>
+                reminder.Status == "pending" && (reminder.NextAttemptAtUtc <= nowUtc || reminder.RiseAtUtc <= nowUtc))).ToList());
+            foreach (var subscription in due)
+                subscription.PassReminders.RemoveAll(reminder => reminder.Status != "pending" ||
+                    (reminder.NextAttemptAtUtc > nowUtc && reminder.RiseAtUtc > nowUtc));
+            return due;
+        }
+    }
+
+    public bool CanSendPass(Guid subscriptionId, string reminderId, string recipient, DateTime nowUtc)
+    {
+        lock (_lock)
+        {
+            return _subscriptions.Any(item => item.Id == subscriptionId && item.Enabled &&
+                string.Equals(item.Settings.Email, recipient, StringComparison.OrdinalIgnoreCase) &&
+                item.PassReminders.Any(reminder => reminder.Id == reminderId && reminder.Status == "pending" &&
+                    reminder.RiseAtUtc > nowUtc));
+        }
+    }
+
+    public void CompletePass(Guid subscriptionId, string reminderId, string recipient, DateTime nowUtc, bool sent, string? error)
+    {
+        lock (_lock)
+        {
+            var next = AlertStorage.Copy(_subscriptions);
+            var subscription = next.Find(item => item.Id == subscriptionId &&
+                string.Equals(item.Settings.Email, recipient, StringComparison.OrdinalIgnoreCase));
+            var reminder = subscription?.PassReminders.Find(item => item.Id == reminderId);
+            if (reminder is null || (reminder.Status != "pending" && !(sent && reminder.Status == "cancelled"))) return;
+            if (sent)
+            {
+                reminder.Status = "sent";
+                reminder.SentAtUtc = nowUtc;
+                reminder.LastError = null;
+            }
+            else if (reminder.RiseAtUtc <= nowUtc)
+            {
+                reminder.Status = "expired";
+            }
+            else
+            {
+                reminder.LastError = error;
+                reminder.NextAttemptAtUtc = nowUtc.AddMinutes(5);
+            }
+            Commit(next);
         }
     }
 
@@ -122,7 +224,14 @@ public class AlertSubscriptionStore
         {
             var active = _subscriptions.Where(item => item.Enabled).ToList();
             if (active.Count == 0) return Timeout.InfiniteTimeSpan;
-            var next = active.Min(item => NextCheckAt(item, nowUtc, interval));
+            var next = active.Where(item => item.Settings.HasAsteroidRules() || item.Settings.HasWeatherRules())
+                .Select(item => NextCheckAt(item, nowUtc, interval)).DefaultIfEmpty(DateTime.MaxValue).Min();
+            foreach (var reminder in active.SelectMany(item => item.PassReminders).Where(item => item.Status == "pending"))
+            {
+                var due = reminder.NextAttemptAtUtc < reminder.RiseAtUtc ? reminder.NextAttemptAtUtc : reminder.RiseAtUtc;
+                if (due < next) next = due;
+            }
+            if (next == DateTime.MaxValue) return Timeout.InfiniteTimeSpan;
             return next > nowUtc ? next - nowUtc : TimeSpan.Zero;
         }
     }

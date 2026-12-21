@@ -5,26 +5,78 @@ import type { Language } from "../lib/i18n";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { formatUtc, inputClass, linkClass, monitoringApi, panelClass, parseUtc, tr, type Snapshot } from "./shared";
+import { previewAlertRules } from "../services/nearEarthApi";
+import { hasAsteroidRules, readAsteroidMonitoringSettings, toAsteroidNotice, type AsteroidNotice } from "./asteroid-monitoring";
 
 type AlertCategory = "pass" | "kp" | "asteroid";
-export type AsteroidNotice = {id:string; objectId:string; title:string; titlePL:string; description:string; descriptionPL:string; high:boolean; time:string};
 type Reminder = { id: string; name: string; objectId: number; group: string; rise: number };
 type Notice = { id: string; category: AlertCategory; at: number; read: boolean; reminder?: Reminder; kp?: number; epoch?: string; asteroid?:AsteroidNotice };
-type Preferences = { minimumKp: number | null; reminders: Reminder[]; notices: Notice[] };
+type AsteroidMonitor = {
+  status: "idle" | "available" | "stale" | "unavailable" | "disabled";
+  checkedAt: number | null;
+  highPriority: number | null;
+  settingsKey: string;
+};
+type Preferences = {
+  minimumKp: number | null;
+  reminders: Reminder[];
+  notices: Notice[];
+  asteroidEnabled: boolean;
+  asteroidMonitor: AsteroidMonitor;
+  seenAsteroids: Record<string, number>;
+  desktopEnabled: boolean;
+};
 const storageKey = "nearearth-monitoring-alerts";
 const changeEvent = "nearearth:monitoring-alerts";
-const empty: Preferences = { minimumKp: null, reminders: [], notices: [] };
-let current = empty;
-try {
-  const saved = JSON.parse(localStorage.getItem(storageKey) || "null") as Preferences | null;
-  if (saved && Array.isArray(saved.reminders) && Array.isArray(saved.notices)) current = saved;
-} catch { /* Session state remains available. */ }
+const emptyMonitor: AsteroidMonitor = { status: "idle", checkedAt: null, highPriority: null, settingsKey: "" };
+const empty: Preferences = {
+  minimumKp: null, reminders: [], notices: [], asteroidEnabled: true,
+  asteroidMonitor: emptyMonitor, seenAsteroids: {}, desktopEnabled: false,
+};
+
+function readStored(fallback: Preferences): Preferences {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) || "null") as Partial<Preferences> | null;
+    if (saved && Array.isArray(saved.reminders) && Array.isArray(saved.notices)) {
+      return { ...empty, ...saved, asteroidMonitor: { ...emptyMonitor, ...saved.asteroidMonitor }, seenAsteroids: saved.seenAsteroids ?? {} };
+    }
+  } catch { /* Session state remains available. */ }
+  return fallback;
+}
+
+let current = readStored(empty);
+window.addEventListener("storage", event => {
+  if (event.key === storageKey || event.key === null) {
+    current = readStored(empty);
+    window.dispatchEvent(new Event(changeEvent));
+  }
+});
+
+let storageAvailable = true;
+let notificationLanguage: Language = "en";
+function notifyDesktop(notices: Notice[]) {
+  if (!current.desktopEnabled || typeof Notification === "undefined" || Notification.permission !== "granted" || document.visibilityState !== "hidden" || !notices.length) return;
+  const notice = notices[0];
+  const title = notices.length > 1
+    ? tr(notificationLanguage, `${notices.length} new NearEarth notifications`, `${notices.length} nowych powiadomień NearEarth`)
+    : notice.asteroid ? tr(notificationLanguage, notice.asteroid.title, notice.asteroid.titlePL)
+      : notice.reminder ? tr(notificationLanguage, "Predicted satellite pass", "Prognozowany przelot satelity") : `Kp ${notice.kp}`;
+  const body = notices.length > 1 ? tr(notificationLanguage, "Open NearEarth to view details.", "Otwórz NearEarth, aby zobaczyć szczegóły.")
+    : notice.asteroid ? tr(notificationLanguage, notice.asteroid.description, notice.asteroid.descriptionPL) : notice.reminder?.name;
+  try {
+    const desktop = new Notification(title, { body, tag: "nearearth-monitoring" });
+    desktop.onclick = () => { window.focus(); window.location.hash = "/alerts"; desktop.close(); };
+  } catch { /* Some browsers require a service worker for OS notifications. */ }
+}
 
 function edit(update: (state: Preferences) => Preferences) {
+  if (storageAvailable) current = readStored(current);
   const next = update(current);
   if (next === current) return;
+  const known = new Set(current.notices.map(notice => notice.id));
   current = next;
-  try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* Session state remains available. */ }
+  try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { storageAvailable = false; }
+  notifyDesktop(next.notices.filter(notice => !known.has(notice.id)));
   window.dispatchEvent(new Event(changeEvent));
 }
 
@@ -45,8 +97,60 @@ export function addPassReminder(reminder: Omit<Reminder, "id">) {
     ? state : { ...state, reminders: [...state.reminders, { ...reminder, id }].slice(-100) });
 }
 
-export function publishAsteroidNotices(matches:AsteroidNotice[]) {
-  edit(state=>{const known=new Set(state.notices.map(item=>item.id));const fresh=matches.filter(item=>!known.has(item.id)).map(asteroid=>({id:asteroid.id,category:"asteroid" as const,at:Date.now(),read:false,asteroid}));return fresh.length?{...state,notices:[...fresh,...state.notices].slice(0,100)}:state;});
+function addAsteroidNotices(state: Preferences, matches: AsteroidNotice[], now: number): Preferences {
+  const seen = Object.fromEntries(Object.entries(state.seenAsteroids).filter(([, at]) => now - at < 90 * 86400000));
+  const known = new Set([...Object.keys(seen), ...state.notices.map(item => item.id)]);
+  const fresh: Notice[] = [];
+  for (const asteroid of matches) {
+    if (!known.has(asteroid.id)) {
+      fresh.push({ id: asteroid.id, category: "asteroid", at: now, read: false, asteroid });
+      known.add(asteroid.id);
+    }
+    seen[asteroid.id] = now;
+  }
+  return { ...state, seenAsteroids: seen, notices: [...fresh, ...state.notices].slice(0, 100) };
+}
+
+const asteroidInterval = 15 * 60000;
+let asteroidCheckInFlight = false;
+export async function checkAsteroidMonitoring(force = false) {
+  if (asteroidCheckInFlight) return;
+  asteroidCheckInFlight = true;
+  const check = async () => {
+    if (storageAvailable) current = readStored(current);
+    const settings = readAsteroidMonitoringSettings();
+    const settingsKey = JSON.stringify(settings);
+    const now = Date.now();
+    const previous = current.asteroidMonitor;
+    if (!current.asteroidEnabled || !hasAsteroidRules(settings)) {
+      if (previous.status !== "disabled") edit(state => ({ ...state, asteroidMonitor: { ...emptyMonitor, status: "disabled" } }));
+      return;
+    }
+    if (!force && previous.settingsKey === settingsKey && previous.checkedAt !== null && now - previous.checkedAt < asteroidInterval) return;
+    try {
+      const result = await previewAlertRules(settings);
+      const status = result.sources["NASA NeoWs"];
+      const matches = result.alerts.map(toAsteroidNotice).filter((item): item is AsteroidNotice => item !== null);
+      const asOf = Date.now();
+      edit(state => {
+        // A disabled or changed rule must not publish the result of an older request.
+        if (!state.asteroidEnabled || JSON.stringify(readAsteroidMonitoringSettings()) !== settingsKey) return state;
+        const fresh = status === "available";
+        const next = fresh ? addAsteroidNotices(state, matches, asOf) : state;
+        return { ...next, asteroidMonitor: { status: fresh ? "available" : status === "stale" ? "stale" : "unavailable",
+          checkedAt: asOf, settingsKey, highPriority: fresh ? matches.filter(item => item.high).length : null } };
+      });
+    } catch {
+      edit(state => !state.asteroidEnabled || JSON.stringify(readAsteroidMonitoringSettings()) !== settingsKey ? state :
+        { ...state, asteroidMonitor: { status: "unavailable", checkedAt: Date.now(), settingsKey, highPriority: null } });
+    }
+  };
+  try {
+    if (navigator.locks) await navigator.locks.request("nearearth-asteroid-monitor", { ifAvailable: true }, lock => lock ? check() : undefined);
+    else await check();
+  } catch {
+    edit(state => ({ ...state, asteroidMonitor: { ...emptyMonitor, checkedAt: Date.now(), status: "unavailable" } }));
+  } finally { asteroidCheckInFlight = false; }
 }
 function markRead(id?:string) {edit(state=>({...state,notices:state.notices.map(item=>!id||item.id===id?{...item,read:true}:item)}));}
 function NoticeCard({notice,lang}:{notice:Notice;lang:Language}) {
@@ -106,13 +210,21 @@ async function processWeather() {
 
 export function MonitoringAlerts({ lang, section }: { lang: Language; section?: string }) {
   const state = usePreferences();
+  const [desktopPermission, setDesktopPermission] = useState(() => typeof Notification === "undefined" ? "unsupported" : Notification.permission);
   useEffect(() => {
     if (section !== undefined) return;
-    const check = () => { processReminders(); void processWeather(); };
+    notificationLanguage = lang;
+    const check = () => { processReminders(); void processWeather(); void checkAsteroidMonitoring(); };
     check();
     const timer = window.setInterval(check, 30000);
-    return () => window.clearInterval(timer);
-  }, [section]);
+    window.addEventListener("focus", check);
+    window.addEventListener("online", check);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", check);
+      window.removeEventListener("online", check);
+    };
+  }, [section, lang]);
   if (section === undefined) return null;
   const rules = section === "rules";
 
@@ -123,9 +235,37 @@ export function MonitoringAlerts({ lang, section }: { lang: Language; section?: 
     <h2 className="text-lg font-semibold">{rules ? tr(lang, "In-app rules", "Reguły w aplikacji")
       : tr(lang, "In-app monitoring", "Monitoring w aplikacji")}</h2>
     <p className="text-sm text-muted-foreground">{tr(lang,
-      "This browser checks Kp and scheduled pass reminders while NearEarth is open. Pass reminders appear up to 30 minutes before predicted rise.",
-      "Przeglądarka sprawdza Kp i przypomnienia o przelotach, gdy NearEarth jest otwarta. Przypomnienia pojawiają się do 30 minut przed prognozowanym początkiem.")}</p>
+      "Asteroid rules, Kp and scheduled pass reminders are checked on every page while NearEarth is open. Pass reminders appear up to 30 minutes before predicted rise.",
+      "Reguły asteroid, Kp i przypomnienia o przelotach są sprawdzane na każdej stronie podczas działania NearEarth. Przypomnienia pojawiają się do 30 minut przed prognozowanym początkiem.")}</p>
     {rules && <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-3">
+        <div>
+          <h3 className="font-medium">{tr(lang, "Asteroid monitoring", "Monitoring asteroid")}</h3>
+          <p className="text-xs text-muted-foreground">{tr(lang, "Every 15 minutes using the asteroid thresholds below.", "Co 15 minut, zgodnie z progami asteroid w poniższym formularzu.")}</p>
+        </div>
+        <button type="button" className="lab-view-button" role="switch" aria-label={tr(lang, "Global asteroid monitoring", "Globalny monitoring asteroid")} aria-checked={state.asteroidEnabled}
+          onClick={() => {
+            edit(previous => ({ ...previous, asteroidEnabled: !previous.asteroidEnabled, asteroidMonitor: { ...emptyMonitor, status: previous.asteroidEnabled ? "disabled" : "idle" } }));
+            void checkAsteroidMonitoring(true);
+          }}>{state.asteroidEnabled ? tr(lang, "Enabled", "Włączony") : tr(lang, "Disabled", "Wyłączony")}</button>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-3">
+        <div>
+          <h3 className="font-medium">{tr(lang, "Desktop notifications", "Powiadomienia systemowe")}</h3>
+          <p className="text-xs text-muted-foreground">{desktopPermission === "denied" ? tr(lang, "Permission blocked by browser settings.", "Zgoda zablokowana w ustawieniach przeglądarki.") :
+            desktopPermission === "unsupported" ? tr(lang, "Unavailable in this browser.", "Niedostępne w tej przeglądarce.") :
+            tr(lang, "Show new alerts when NearEarth is open in a background tab.", "Wyświetlaj nowe alerty, gdy NearEarth jest otwarta w karcie w tle.")}</p>
+        </div>
+        <Button type="button" variant="outline" disabled={desktopPermission === "unsupported" || desktopPermission === "denied"}
+          onClick={async () => {
+            if (state.desktopEnabled && desktopPermission === "granted") { edit(previous => ({ ...previous, desktopEnabled: false })); return; }
+            try {
+              const permission = await Notification.requestPermission();
+              setDesktopPermission(permission);
+              edit(previous => ({ ...previous, desktopEnabled: permission === "granted" }));
+            } catch { setDesktopPermission("unsupported"); }
+          }}>{state.desktopEnabled && desktopPermission === "granted" ? tr(lang, "Disable desktop alerts", "Wyłącz powiadomienia systemowe") : tr(lang, "Enable desktop alerts", "Włącz powiadomienia systemowe")}</Button>
+      </div>
       <form key={state.minimumKp ?? "off"} className="flex flex-wrap items-end gap-2" onSubmit={event => {
         event.preventDefault();
         const value = Number(new FormData(event.currentTarget).get("kp"));

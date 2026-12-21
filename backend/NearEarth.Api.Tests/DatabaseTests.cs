@@ -83,13 +83,17 @@ public sealed class DatabaseTests : IDisposable
         var subscriptions = new AlertSubscriptionStore(database);
         var history = new NotificationHistoryService(database);
         Assert.Equal(5, subscriptions.Get(saved.Id)!.Settings.MinimumKp);
+        var now = DateTime.UtcNow;
+        var pass = subscriptions.SchedulePass(saved.Id, new SatellitePassReminderRequest(25544, "ISS", new DateTimeOffset(now.AddHours(1))), now)!;
         Assert.True(subscriptions.Disable(saved.Id));
         Assert.True(history.WasSent("already-sent"));
         history.MarkAsSent("new-key", new NeoAlert { AlertId = "new" });
         history.MarkAsSent("new-key", new NeoAlert { AlertId = "duplicate" });
 
         var restarted = new DatabaseAlertStore(factory, environment);
-        Assert.False(new AlertSubscriptionStore(restarted).Get(saved.Id)!.Enabled);
+        var restoredSubscription = new AlertSubscriptionStore(restarted).Get(saved.Id)!;
+        Assert.False(restoredSubscription.Enabled);
+        Assert.Equal(pass.Id, Assert.Single(restoredSubscription.PassReminders).Id);
         var restoredHistory = new NotificationHistoryService(restarted);
         Assert.True(restoredHistory.WasSent("new-key"));
         Assert.True(restoredHistory.WasSent("already-sent"));

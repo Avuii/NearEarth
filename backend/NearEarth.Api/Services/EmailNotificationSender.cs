@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Mail;
 using System.Text;
 using System.Text.Json;
+using System.Security.Cryptography;
 using NearEarth.Api.Models.Alerts;
 
 namespace NearEarth.Api.Services;
@@ -26,7 +27,9 @@ public class EmailNotificationSender
 
     public Task<NotificationResult> SendAsync(NeoAlert alert, string toEmail, string language, CancellationToken cancellationToken = default)
         => SendMessageAsync(alert.AlertId, toEmail, language, BuildSubject(alert, language),
-            BuildTextBody(alert, language), BuildHtmlBody(alert, language), cancellationToken);
+            BuildTextBody(alert, language), BuildHtmlBody(alert, language), cancellationToken,
+            alert.RuleType == AlertRuleType.SatellitePass ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                $"{toEmail.Trim().ToLowerInvariant()}\n{alert.AlertId}"))) : null);
 
     public Task<NotificationResult> SendDigestAsync(IReadOnlyList<NeoAlert> alerts, string toEmail, string language,
         CancellationToken cancellationToken)
@@ -41,7 +44,7 @@ public class EmailNotificationSender
     }
 
     private async Task<NotificationResult> SendMessageAsync(string alertId, string toEmail, string language,
-        string subject, string text, string html, CancellationToken cancellationToken)
+        string subject, string text, string html, CancellationToken cancellationToken, string? idempotencyKey = null)
     {
         var provider = _configuration["Email:Provider"] ?? "Resend";
 
@@ -52,7 +55,7 @@ public class EmailNotificationSender
 
         if (provider.Equals("Resend", StringComparison.OrdinalIgnoreCase))
         {
-            return await SendWithResendAsync(alertId, toEmail, subject, text, html, cancellationToken);
+            return await SendWithResendAsync(alertId, toEmail, subject, text, html, cancellationToken, idempotencyKey);
         }
 
         return new NotificationResult
@@ -131,7 +134,7 @@ public class EmailNotificationSender
     }
 
     private async Task<NotificationResult> SendWithResendAsync(string alertId, string toEmail, string subject,
-        string text, string html, CancellationToken cancellationToken)
+        string text, string html, CancellationToken cancellationToken, string? idempotencyKey)
     {
         var apiKey = _configuration["Email:ResendApiKey"] ?? "";
         var from = _configuration["Email:From"] ?? "NearEarth <onboarding@resend.dev>";
@@ -159,6 +162,7 @@ public class EmailNotificationSender
 
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.resend.com/emails");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        if (idempotencyKey is not null) request.Headers.Add("Idempotency-Key", idempotencyKey);
         request.Headers.UserAgent.ParseAdd("NearEarth.Api/1.0");
         request.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
@@ -235,6 +239,7 @@ public class EmailNotificationSender
                 AlertRuleType.VeryClose => "NearEarth Alert: bardzo bliski obiekt NEO",
                 AlertRuleType.LargeObject => "NearEarth Alert: duży obiekt NEO",
                 AlertRuleType.PotentiallyHazardous => "NearEarth Alert: obiekt PHA",
+                AlertRuleType.SatellitePass => "NearEarth: przypomnienie o przelocie satelity",
                 _ => "NearEarth Alert"
             };
         }
@@ -244,6 +249,7 @@ public class EmailNotificationSender
             AlertRuleType.VeryClose => "NearEarth Alert: very close NEO",
             AlertRuleType.LargeObject => "NearEarth Alert: large NEO detected",
             AlertRuleType.PotentiallyHazardous => "NearEarth Alert: PHA object detected",
+            AlertRuleType.SatellitePass => "NearEarth: satellite pass reminder",
             _ => "NearEarth Alert"
         };
     }
@@ -251,6 +257,11 @@ public class EmailNotificationSender
     private string BuildTextBody(NeoAlert alert, string language)
     {
         var reason = language == "pl" ? alert.ReasonPl : alert.ReasonEn;
+        if (alert.RuleType == AlertRuleType.SatellitePass)
+        {
+            var rise = language == "pl" ? "Prognozowany początek" : "Predicted rise";
+            return $"{alert.ObjectName} (NORAD {alert.ObjectId})\n{rise}: {alert.ObservedAtUtc:yyyy-MM-dd HH:mm} UTC\n{reason}";
+        }
         if (alert.IsWeatherAlert())
             return $"{alert.ObjectName}\n{reason}\n{alert.ObservedAtUtc:yyyy-MM-dd HH:mm} UTC";
 
@@ -288,7 +299,7 @@ public class EmailNotificationSender
 
     private string BuildHtmlBody(NeoAlert alert, string language)
     {
-        if (alert.IsWeatherAlert())
+        if (alert.IsStandaloneAlert())
             return $"<p>{WebUtility.HtmlEncode(BuildTextBody(alert, language)).Replace("\n", "<br>")}</p>";
         var reason = WebUtility.HtmlEncode(language == "pl" ? alert.ReasonPl : alert.ReasonEn);
         var title = language == "pl" ? "Alert NearEarth" : "NearEarth Alert";

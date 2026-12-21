@@ -8,5 +8,6 @@ public enum AlertRuleType
     PlanetaryKp = 4,
     NoaaScale = 5,
     HighVelocity = 6,
-    UpcomingApproach = 7
+    UpcomingApproach = 7,
+    SatellitePass = 8
 }

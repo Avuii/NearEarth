@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -13,7 +13,7 @@ import {
 import {
   checkEmailAlerts,
   previewAlertRules, sendTestAlert,
-  getDashboardData,
+  cancelSatellitePass,
   getEmailAlertHistory,
   getAlertSubscription,
   saveAlertSubscription,
@@ -23,15 +23,15 @@ import {
   type AlertCheckResponse,
   type NeoAlert,
 } from "../services/nearEarthApi";
-import type { DashboardNeoItem, DashboardResponse } from "../types/dashboard";
+
 import { type Language, translations } from "../lib/i18n";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { Input } from "./ui/input";
-import { NotificationFeed, publishAsteroidNotices, usePreferences } from "../features/monitoring-alerts";
+import { NotificationFeed, checkAsteroidMonitoring, usePreferences } from "../features/monitoring-alerts";
 import { Link } from "react-router-dom";
-import { useApproachClock } from "./approach-status";
+import { defaultAlertPreferences as defaultPreferences, readAlertPreferences, asteroidRuleStorageKey } from "../features/asteroid-monitoring";
 
 interface AlertsPageProps {
   lang: Language;
@@ -39,28 +39,11 @@ interface AlertsPageProps {
 }
 
 type AlertLanguage = "pl" | "en";
-type RuleId = "close" | "pha" | "large" | "speed" | "upcoming";
+
 type NumericFilter = "maxDistanceLd" | "minDiameterMeters" | "minVelocityKmS";
 
 const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const timeZones = [...new Set(["UTC", "Europe/Warsaw", browserTimeZone, ...(Intl.supportedValuesOf?.("timeZone") ?? [])])];
-const defaultPreferences = {
-  frequency: "daily" as "daily" | "weekly",
-  deliveryTime: "09:00",
-  timeZoneId: browserTimeZone,
-  days: 7,
-  objectQuery: "",
-  hazardousOnly: false,
-  maxDistanceLd: "",
-  minDiameterMeters: "",
-  minVelocityKmS: "",
-  minimumKp: "",
-  minimumRadioBlackout: "",
-  minimumSolarRadiation: "",
-  minimumGeomagneticStorm: "",
-  alertMinimumVelocityKmS: "",
-  alertUpcomingWithinDays: "",
-};
 const scaleLabels = {
   minimumRadioBlackout: { pl: "Zakłócenia radiowe (R)", en: "Radio blackouts (R)" },
   minimumSolarRadiation: { pl: "Burze radiacyjne (S)", en: "Solar radiation storms (S)" },
@@ -71,18 +54,6 @@ const filterLabels: Record<NumericFilter, Record<Language, string>> = {
   maxDistanceLd: { pl: "Maks. odległość (LD)", en: "Maximum distance (LD)" },
   minDiameterMeters: { pl: "Min. średnica (m)", en: "Minimum diameter (m)" },
   minVelocityKmS: { pl: "Min. prędkość (km/s)", en: "Minimum speed (km/s)" },
-};
-
-type AlertItem = {
-  id: string;
-  objectId: string;
-  ruleId: RuleId;
-  title: string;
-  titlePL: string;
-  description: string;
-  descriptionPL: string;
-  level: "medium" | "high" | "critical";
-  time: string;
 };
 
 const copy = {
@@ -221,10 +192,10 @@ const copy = {
 };
 
 export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
-  const now = useApproachClock();
+
   const t = translations[lang];
   const c = copy[lang];
-  const [preferences, setPreferences] = useState<typeof defaultPreferences>(()=>{try{return {...defaultPreferences,...JSON.parse(localStorage.getItem("nearearth-alert-rule-preferences")??"{}")};}catch{return defaultPreferences;}});
+  const [preferences, setPreferences] = useState(readAlertPreferences);
   const localMonitoring=usePreferences();
   const [preview,setPreview]=useState<Awaited<ReturnType<typeof previewAlertRules>>>();
   const [previewBusy,setPreviewBusy]=useState(false);
@@ -233,15 +204,12 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
   const [historyError,setHistoryError]=useState(false);
   const [historyPage,setHistoryPage]=useState(1);
   const [historySort,setHistorySort]=useState("latest");
-  useEffect(()=>{localStorage.setItem("nearearth-alert-rule-preferences",JSON.stringify(preferences));},[preferences]);
+  useEffect(()=>{localStorage.setItem(asteroidRuleStorageKey,JSON.stringify(preferences));},[preferences]);
 
   function updatePreference<K extends keyof typeof defaultPreferences>(key: K, value: typeof defaultPreferences[K]) {
     setPreferences((current) => ({ ...current, [key]: value }));
   }
 
-  const [dashboardData, setDashboardData] = useState<DashboardResponse | null>(
-    null
-  );
   const [email, setEmail] = useState(() => {
     return localStorage.getItem("nearearth-alert-email") ?? "";
   });
@@ -277,18 +245,20 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
   const [history, setHistory] = useState<NeoAlert[]>([]);
   const [historyCategory, setHistoryCategory] = useState("all");
   const filteredHistory = history.filter(alert => historyCategory === "all" ||
-    (historyCategory === "weather") === Boolean(alert.observedAtUtc)).sort((a,b)=>(historySort === "latest" ? -1 : 1) * a.createdAtUtc.localeCompare(b.createdAtUtc));
+    historyCategory === (alert.ruleType === 8 ? "satellite" : alert.observedAtUtc ? "weather" : "asteroid"))
+    .sort((a,b)=>(historySort === "latest" ? -1 : 1) * a.createdAtUtc.localeCompare(b.createdAtUtc));
   const [checkResult, setCheckResult] = useState<AlertCheckResponse | null>(
     null
   );
-  const [isLoading, setIsLoading] = useState(true);
+
   const [isChecking, setIsChecking] = useState(false);
-  const [hasLoadError, setHasLoadError] = useState(false);
+
   const [formError, setFormError] = useState<string | null>(null);
   const [subscriptionId, setSubscriptionId] = useState<string | null>(() => localStorage.getItem("nearearth-alert-subscription"));
   const [subscription, setSubscription] = useState<AlertSubscription | null>(null);
   const [isSavingSubscription, setIsSavingSubscription] = useState(false);
   const [subscriptionError, setSubscriptionError] = useState<string | null>(null);
+  const [passCancelBusy, setPassCancelBusy] = useState<string | null>(null);
   const subscriptionRevision = useRef(0);
 
   function getEmailSettings(): EmailAlertSettings {
@@ -309,12 +279,12 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
     };
   }
 
-  function validateForm() {
+  function validateForm(requireMonitoringRules = true) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setFormError(c.validationEmail);
       return false;
     }
-    if (!enableVeryClose && !enableLargeObject && !enablePotentiallyHazardous && !preferences.minimumKp &&
+    if (requireMonitoringRules && !enableVeryClose && !enableLargeObject && !enablePotentiallyHazardous && !preferences.minimumKp &&
         !preferences.alertMinimumVelocityKmS && !preferences.alertUpcomingWithinDays &&
         !scaleKeys.some(key => preferences[key])) {
       setFormError(c.validationRules);
@@ -339,7 +309,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
   }
 
   async function handleSaveSubscription(activate = true) {
-    if (!validateForm()) return;
+    if (!validateForm(false)) return;
     try {
       subscriptionRevision.current++;
       setIsSavingSubscription(true);
@@ -381,7 +351,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
       try {
         const [saved, sentHistory] = await Promise.all([
           getAlertSubscription(subscriptionId!),
-          getEmailAlertHistory().catch(() => null),
+          getEmailAlertHistory(subscriptionId).catch(() => null),
         ]);
         if (!active || revision !== subscriptionRevision.current) return;
         setSubscription(saved);
@@ -428,26 +398,9 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
     return () => { active = false; window.clearInterval(timer); };
   }, [subscriptionId]);
 
-  async function loadData() {
-    try {
-      setIsLoading(true);
-      setHasLoadError(false);
-
-      const start=new Date().toISOString().slice(0,10);
-      const end=new Date(Date.parse(start)+6*86400000).toISOString().slice(0,10);
-      const data = await getDashboardData(start,end,false,true);
-      setDashboardData(data);
-
-    } catch {
-      setHasLoadError(true);
-    } finally {
-      setIsLoading(false);
-    }
-  }
-
   async function refreshHistory() {
     try {
-      const alertHistory = await getEmailAlertHistory();
+      const alertHistory = await getEmailAlertHistory(subscriptionId);
       setHistory(alertHistory);setHistoryError(false);
     } catch {
       setHistoryError(true);
@@ -478,7 +431,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
   }
 
   useEffect(() => {
-    if (!section) void loadData();
+
     if (section==="history") void refreshHistory();
   }, [section]);
 
@@ -523,41 +476,21 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
     );
   }, [maxEmailsPerCheck]);
 
-  const currentAlerts = useMemo(() => {
-    const terms = preferences.objectQuery.toLowerCase().split(",").map((term) => term.trim()).filter(Boolean);
-    const objects = (dashboardData?.objects ?? []).filter((item) =>
-      (!preferences.hazardousOnly || item.isPotentiallyHazardous) &&
-      (!preferences.maxDistanceLd || item.missDistanceLunar <= Number(preferences.maxDistanceLd)) &&
-      (!preferences.minDiameterMeters || item.diameterAverageMeters >= Number(preferences.minDiameterMeters)) &&
-      (!preferences.minVelocityKmS || item.velocityKilometersPerSecond >= Number(preferences.minVelocityKmS)) &&
-      (!terms.length || terms.some((term) => item.id.toLowerCase() === term || item.name.toLowerCase().includes(term)))
-    );
-    return buildAlerts(objects, {
-      enableVeryClose,
-      enableLargeObject,
-      enablePotentiallyHazardous,
-      veryCloseMaxLd,
-      largeMinDiameterMeters,
-      alertMinimumVelocityKmS: preferences.alertMinimumVelocityKmS ? Number(preferences.alertMinimumVelocityKmS) : null,
-      alertUpcomingWithinDays: preferences.alertUpcomingWithinDays ? Number(preferences.alertUpcomingWithinDays) : null,
-    }, now);
-  }, [
-    dashboardData,
-    preferences,
-    enableVeryClose,
-    enableLargeObject,
-    enablePotentiallyHazardous,
-    veryCloseMaxLd,
-    largeMinDiameterMeters,
-    now,
-  ]);
-
-  useEffect(()=>{if(!section&&dashboardData&&dashboardData.status!=="stale")publishAsteroidNotices(currentAlerts.map(alert=>({...alert,high:alert.level==="high"||alert.level==="critical"})));},[section,dashboardData,currentAlerts]);
   async function checkMatches(){setPreviewBusy(true);setPreviewError(false);try{setPreview(await previewAlertRules(getEmailSettings()));}catch{setPreviewError(true);}finally{setPreviewBusy(false);}}
-  const highPriority = currentAlerts.filter(
-    (alert) => alert.level === "high" || alert.level === "critical"
-  ).length;
+  const asteroidMonitor = localMonitoring.asteroidMonitor;
+  const [monitorRefreshBusy, setMonitorRefreshBusy] = useState(false);
 
+  async function cancelPass(reminderId: string) {
+    if (!subscriptionId || passCancelBusy) return;
+    setPassCancelBusy(reminderId);
+    setTestResult("");
+    subscriptionRevision.current++;
+    try {
+      await cancelSatellitePass(subscriptionId, reminderId);
+      setSubscription(current => current ? { ...current, passReminders: current.passReminders?.map(item => item.id === reminderId ? { ...item, status: "cancelled" } : item) } : current);
+    } catch { setTestResult(lang === "pl" ? "Nie udało się anulować przypomnienia." : "Could not cancel the reminder."); }
+    finally { setPassCancelBusy(null); }
+  }
   const failedCount =
     checkResult?.results.filter((item) => !item.success && !item.skipped)
       .length ?? 0;
@@ -585,10 +518,28 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
 
       {!section && <><section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Metric label={lang==="pl"?"Nieprzeczytane":"Unread"} value={localMonitoring.notices.filter(item=>!item.read).length}/>
-        <Metric label={c.highPriority} value={hasLoadError||isLoading||!dashboardData||dashboardData.status==="stale"?"—":highPriority}/>
+        <Metric label={c.highPriority} value={asteroidMonitor.highPriority ?? "—"}/>
         <Metric label={lang==="pl"?"Aktywne reguły":"Active rules"} value={[enableVeryClose,enableLargeObject,enablePotentiallyHazardous,!!preferences.alertMinimumVelocityKmS,!!preferences.alertUpcomingWithinDays,!!preferences.minimumKp,...scaleKeys.map(key=>!!preferences[key]),localMonitoring.minimumKp!==null].filter(Boolean).length}/>
         <Metric label={lang==="pl"?"Subskrypcja":"Subscription"} value={subscriptionError?"—":subscription?.enabled?c.enabled:subscriptionId&&!subscription?"—":c.disabled}/>
-      </section><Card className="solar-panel"><h3 className="font-semibold">{lang==="pl"?"Status monitorowania źródeł":"Source monitoring status"}</h3><p className="text-sm text-muted-foreground">NASA NeoWs · {isLoading?(lang==="pl"?"Ładowanie":"Loading"):(hasLoadError||!dashboardData)?(lang==="pl"?"Niedostępne źródło":"Source unavailable"):dashboardData?.status==="stale"?(lang==="pl"?"Dane archiwalne (nieaktualne)":"Stale archived data"):(lang==="pl"?"Dostępne":"Available")}</p>{(hasLoadError||dashboardData?.status==="stale")&&<Button size="sm" variant="outline" onClick={loadData}>{lang==="pl"?"Ponów":"Retry"}</Button>}<p className="text-xs text-muted-foreground">{lang==="pl"?"Dopasowania NASA są warunkami monitoringu, a nie prognozą kolizji. Kp i zaplanowane przeloty są sprawdzane podczas otwartej aplikacji.":"NASA matches are monitoring conditions; collision probability is not evaluated. Kp and scheduled passes are checked while the app is open."}</p></Card><NotificationFeed lang={lang}/></>}
+      </section><Card className="solar-panel">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-semibold">{lang === "pl" ? "Status monitorowania źródeł" : "Source monitoring status"}</h3>
+          <Badge variant={asteroidMonitor.status === "available" ? "success" : "outline"}>{({
+            idle: lang === "pl" ? "Oczekiwanie na sprawdzenie" : "Waiting for check",
+            available: lang === "pl" ? "Dostępne" : "Available",
+            stale: lang === "pl" ? "Dane archiwalne" : "Stale archived data",
+            unavailable: lang === "pl" ? "Niedostępne" : "Unavailable",
+            disabled: lang === "pl" ? "Wyłączony" : "Disabled",
+          })[asteroidMonitor.status]}</Badge>
+        </div>
+        <p className="text-sm text-muted-foreground">NASA NeoWs · {lang === "pl" ? "Globalny monitoring co 15 minut" : "Global monitoring every 15 minutes"}</p>
+        {asteroidMonitor.checkedAt !== null && <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          <span>{lang === "pl" ? "Ostatnie sprawdzenie" : "Last check"} · {new Date(asteroidMonitor.checkedAt).toLocaleString(lang)}</span>
+          <span>{lang === "pl" ? "Następne sprawdzenie" : "Next check"} · {new Date(asteroidMonitor.checkedAt + 15 * 60000).toLocaleString(lang)}</span>
+        </div>}
+        <p className="text-xs text-muted-foreground">{lang === "pl" ? "Powiadomienia publikowane są po sprawdzeniu aktualnych danych NASA. Reguły dotyczą parametrów przelotu, a nie prawdopodobieństwa kolizji." : "Notifications are published after checking current NASA data. Rules concern approach parameters rather than collision probability."}</p>
+        <Button size="sm" variant="outline" disabled={!localMonitoring.asteroidEnabled || monitorRefreshBusy} onClick={async () => {setMonitorRefreshBusy(true);try {await checkAsteroidMonitoring(true);} finally {setMonitorRefreshBusy(false);}}}>{lang === "pl" ? "Sprawdź teraz" : "Check now"}</Button>
+      </Card><NotificationFeed lang={lang}/></>}
 
       {(section==="rules"||section==="subscriptions") && <section className="max-w-4xl">
         <Card
@@ -599,7 +550,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
             <div>
               <h3 className="flex items-center gap-2 text-lg font-semibold text-foreground">
                 <Mail className="h-5 w-5 text-primary" />
-                {section==="rules"?(lang==="pl"?"Reguły powiadomień e-mail":"Email monitoring rules"):c.emailTitle}
+                {section==="rules"?(lang==="pl"?"Reguły asteroid i powiadomień e-mail":"Asteroid and email monitoring rules"):c.emailTitle}
               </h3>
 
               <p className="mt-1 text-sm text-muted-foreground">
@@ -614,7 +565,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
           </div>
 
           <div className="space-y-5">
-            {section==="subscriptions"&&<><div className="grid gap-3 sm:grid-cols-2"><Card className="solar-panel"><h3>{lang==="pl"?"W aplikacji":"In app"}</h3><p className="text-xs">{lang==="pl"?"Monitoring podczas otwartej aplikacji":"Monitoring while the app is open"}</p><Link className="text-cyan-300" to="/alerts/rules">{lang==="pl"?"Konfiguruj":"Configure"}</Link></Card><Card className="solar-panel"><h3>{lang==="pl"?"Przeglądarkowe":"Browser push"}</h3><p className="text-xs">{lang==="pl"?"Brak infrastruktury push":"Push infrastructure unavailable"}</p></Card></div><div>
+            {section==="subscriptions"&&<><div className="grid gap-3 sm:grid-cols-2"><Card className="solar-panel"><h3>{lang==="pl"?"W aplikacji":"In app"}</h3><p className="text-xs">{lang==="pl"?"Monitoring podczas otwartej aplikacji":"Monitoring while the app is open"}</p><Link className="text-cyan-300" to="/alerts/rules">{lang==="pl"?"Konfiguruj":"Configure"}</Link></Card><Card className="solar-panel"><h3>{lang==="pl"?"Systemowe":"Desktop notifications"}</h3><p className="text-xs">{lang==="pl"?"Powiadomienia z otwartej karty w tle":"Notifications from an open background tab"}</p><Link className="text-cyan-300" to="/alerts/rules">{lang==="pl"?"Konfiguruj":"Configure"}</Link></Card></div><div>
               <label htmlFor="alert-recipient" className="mb-2 block text-sm font-medium text-foreground">
                 {c.emailAddress}
               </label>
@@ -776,7 +727,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
                 ? "Reguły R/S/G sprawdzają obserwacje NOAA, maksymalnie jeden e-mail na poziom skali dziennie."
                 : "R/S/G rules use NOAA observations, with at most one email per scale level per UTC day."}</p>
               </div>
-              <div className="flex flex-wrap gap-2"><Button onClick={()=>void checkMatches()} disabled={previewBusy}>{lang==="pl"?"Sprawdź dopasowania":"Check matches"}</Button><Button variant="outline" onClick={()=>subscriptionId&&email?void handleSaveSubscription(subscription?.enabled??false):setTestResult(lang==="pl"?"Reguły zapisano lokalnie.":"Rules saved locally.")}>{lang==="pl"?"Zapisz reguły e-mail":"Save email rules"}</Button></div>{previewError&&<p role="alert">{lang==="pl"?"Nie udało się sprawdzić reguł.":"Could not preview rules."}</p>}{preview&&<Card className="solar-panel"><h3>{lang==="pl"?"Dopasowania":"Matches"} · {preview.alerts.length}</h3>{Object.entries(preview.sources).map(([name,status])=><p className="text-xs text-muted-foreground" key={name}>{name} · {status}</p>)}{preview.alerts.slice(0,30).map(alert=><HistoryItem key={alert.alertId} alert={alert} lang={lang} isPreview/>)}</Card>}<p className="text-xs text-muted-foreground">{lang==="pl"?"Obserwowane asteroidy: wpisz ich ID w filtrze. Przeloty satelitów: ustaw przypomnienia w planerze. Automatyczne reguły CME i SEP pozostają niedostępne.":"Watched asteroids: enter their IDs in the filter. Satellite passes: schedule reminders in the planner. Automatic CME and SEP rules are unavailable."}</p></>}
+              <div className="flex flex-wrap gap-2"><Button onClick={()=>void checkMatches()} disabled={previewBusy}>{lang==="pl"?"Sprawdź dopasowania":"Check matches"}</Button><Button variant="outline" onClick={()=>{void checkAsteroidMonitoring(true);if(subscriptionId&&email)void handleSaveSubscription(subscription?.enabled??false);else setTestResult(lang==="pl"?"Reguły zapisano lokalnie.":"Rules saved locally.");}}>{lang==="pl"?"Zapisz reguły e-mail":"Save email rules"}</Button></div>{previewError&&<p role="alert">{lang==="pl"?"Nie udało się sprawdzić reguł.":"Could not preview rules."}</p>}{preview&&<Card className="solar-panel"><h3>{lang==="pl"?"Dopasowania":"Matches"} · {Object.values(preview.sources).some(status=>status!=="available") ? "—" : preview.alerts.length}</h3>{Object.entries(preview.sources).map(([name,status])=><p className="text-xs text-muted-foreground" key={name}>{name} · {status}</p>)}{preview.alerts.slice(0,30).map(alert=><HistoryItem key={alert.alertId} alert={alert} lang={lang} isPreview/>)}</Card>}<p className="text-xs text-muted-foreground">{lang==="pl"?"Obserwowane asteroidy: wpisz ich ID w filtrze. Przeloty satelitów: ustaw przypomnienia w planerze. Automatyczne reguły CME i SEP pozostają niedostępne.":"Watched asteroids: enter their IDs in the filter. Satellite passes: schedule reminders in the planner. Automatic CME and SEP rules are unavailable."}</p></>}
               {section==="subscriptions"&&<div className="solar-panel"><div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-medium text-foreground">{c.automaticTitle}</p>
                 <Badge variant={subscription?.enabled ? "success" : "outline"}>
@@ -835,6 +786,30 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
                 </Button>
               )}
             </div>}
+
+            {section === "subscriptions" && <Card className="solar-panel">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-semibold">{lang === "pl" ? "Zaplanowane przypomnienia e-mail" : "Scheduled email reminders"}</h3>
+                <Link to="/satellites/passes" className="lab-view-button">{lang === "pl" ? "Planer przelotów" : "Pass planner"}</Link>
+              </div>
+              {!subscription?.enabled && <p className="text-xs text-muted-foreground">{lang === "pl" ? "Włącz subskrypcję, aby serwer mógł wysyłać przypomnienia." : "Enable the subscription to allow server reminder delivery."}</p>}
+              {!subscription?.passReminders?.length ? <p className="solar-empty">{lang === "pl" ? "Nie zaplanowano przypomnień o przelotach." : "No pass reminders scheduled."}</p> :
+                [...subscription.passReminders].sort((a, b) => b.riseAtUtc.localeCompare(a.riseAtUtc)).map(item => {
+                  const status = item.status === "pending" && Date.parse(item.riseAtUtc) <= Date.now() ? "expired" : item.status;
+                  const labels = lang === "pl" ? { pending: "Oczekuje", sent: "Zaakceptowano przez pocztę", expired: "Wygasło", cancelled: "Anulowano" } :
+                    { pending: "Pending", sent: "Accepted by mail service", expired: "Expired", cancelled: "Cancelled" };
+                  return <article className="notification-row" key={item.id}>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="font-semibold break-words">{item.name} · NORAD {item.noradId}</p>
+                      <p className="text-xs text-muted-foreground">{lang === "pl" ? "Prognozowany początek" : "Predicted rise"} · {new Date(item.riseAtUtc).toLocaleString(lang)}</p>
+                      <p className="text-xs text-muted-foreground">{status === "pending" && subscription.enabled ? (lang === "pl" ? "Następna próba" : "Next attempt") + " · " + new Date(item.nextAttemptAtUtc).toLocaleString(lang) : labels[status]}</p>
+                      {item.lastError && status === "pending" && <p className="text-xs text-amber-300">{lang === "pl" ? "Ostatnia próba nieudana, serwer ponowi wysyłkę." : "Last attempt failed; the server will retry."}</p>}
+                    </div>
+                    <Badge variant={status === "sent" ? "success" : "outline"}>{labels[status]}</Badge>
+                    {status === "pending" && <Button size="sm" variant="outline" disabled={passCancelBusy !== null} onClick={() => void cancelPass(item.id)}>{lang === "pl" ? "Anuluj e-mail" : "Cancel email reminder"}</Button>}
+                  </article>;
+                })}
+            </Card>}
 
             {testResult&&<p role="status">{testResult}</p>}
             {formError && (
@@ -925,6 +900,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
               <option value="all">{lang === "pl" ? "Wszystkie" : "All"}</option>
               <option value="asteroid">{lang === "pl" ? "Asteroidy" : "Asteroids"}</option>
               <option value="weather">{lang === "pl" ? "Pogoda kosmiczna" : "Space weather"}</option>
+              <option value="satellite">{lang === "pl" ? "Satelity" : "Satellites"}</option>
             </select>
           </label>}
           {history.length > 0 && <select aria-label={lang === "pl" ? "Sortowanie historii" : "History sort"} className="mb-3 rounded border border-border bg-background p-2 text-sm" value={historySort} onChange={event => {setHistorySort(event.target.value);setHistoryPage(1);}}><option value="latest">{lang === "pl" ? "Najnowsze" : "Latest"}</option><option value="oldest">{lang === "pl" ? "Najstarsze" : "Oldest"}</option></select>}
@@ -944,108 +920,6 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
       </section>}
     </div>
   );
-}
-
-function buildAlerts(
-  objects: DashboardNeoItem[],
-  settings: {
-    enableVeryClose: boolean;
-    enableLargeObject: boolean;
-    enablePotentiallyHazardous: boolean;
-    veryCloseMaxLd: number;
-    largeMinDiameterMeters: number;
-    alertMinimumVelocityKmS: number | null;
-    alertUpcomingWithinDays: number | null;
-  },
-  now: number
-): AlertItem[] {
-  const result: AlertItem[] = [];
-
-  for (const item of objects) {
-    if (settings.alertMinimumVelocityKmS !== null && settings.alertMinimumVelocityKmS > 0 &&
-        item.velocityKilometersPerSecond >= settings.alertMinimumVelocityKmS) {
-      result.push({ id: "speed-" + item.id+"-"+item.closeApproachDate, objectId:item.id, ruleId: "speed", title: "High relative velocity",
-        titlePL: "Duża prędkość względna", description: item.name, descriptionPL: item.name,
-        level: "medium", time: formatDate(item.closeApproachDate) });
-    }
-    if (settings.alertUpcomingWithinDays !== null && item.closeApproachEpochMs &&
-        item.closeApproachEpochMs > now && item.closeApproachEpochMs <= now + settings.alertUpcomingWithinDays * 86400000) {
-      result.push({ id: "upcoming-" + item.id+"-"+item.closeApproachDate, objectId:item.id, ruleId: "upcoming", title: "Upcoming approach",
-        titlePL: "Nadchodzący przelot", description: item.name, descriptionPL: item.name,
-        level: "medium", time: formatDate(item.closeApproachDate) });
-    }
-  }
-
-  if (settings.enableVeryClose) {
-    objects
-      .filter((item) => item.missDistanceLunar <= settings.veryCloseMaxLd)
-      .sort((a, b) => a.missDistanceLunar - b.missDistanceLunar)
-      .forEach((item) => {
-        result.push({
-          id: `close-${item.id}-${item.closeApproachDate}`, objectId:item.id,
-          ruleId: "close",
-          title: `Close approach below ${settings.veryCloseMaxLd} LD`,
-          titlePL: `Bliskie zbliżenie poniżej ${settings.veryCloseMaxLd} LD`,
-          description: `${item.name} will pass at ${formatNumber(
-            item.missDistanceLunar,
-            2
-          )} lunar distances.`,
-          descriptionPL: `${item.name} minie Ziemię w odległości ${formatNumber(
-            item.missDistanceLunar,
-            2
-          )} LD.`,
-          level: item.missDistanceLunar <= 3 ? "high" : "medium",
-          time: formatDate(item.closeApproachDate),
-        });
-      });
-  }
-
-  if (settings.enablePotentiallyHazardous) {
-    objects
-      .filter((item) => item.isPotentiallyHazardous)
-      .sort((a, b) => a.missDistanceLunar - b.missDistanceLunar)
-      .forEach((item) => {
-        result.push({
-          id: `pha-${item.id}-${item.closeApproachDate}`, objectId:item.id,
-          ruleId: "pha",
-          title: "PHA object detected",
-          titlePL: "Wykryto obiekt PHA",
-          description: `${item.name} is marked by NASA as potentially hazardous.`,
-          descriptionPL: `${item.name} jest oznaczony przez NASA jako potencjalnie niebezpieczny.`,
-          level: "high",
-          time: formatDate(item.closeApproachDate),
-        });
-      });
-  }
-
-  if (settings.enableLargeObject) {
-    objects
-      .filter(
-        (item) =>
-          item.diameterAverageMeters >= settings.largeMinDiameterMeters
-      )
-      .sort((a, b) => b.diameterAverageMeters - a.diameterAverageMeters)
-      .forEach((item) => {
-        result.push({
-          id: `large-${item.id}-${item.closeApproachDate}`, objectId:item.id,
-          ruleId: "large",
-          title: "Large diameter object",
-          titlePL: "Obiekt o dużej średnicy",
-          description: `${item.name} has an estimated diameter of about ${formatNumber(
-            item.diameterAverageMeters,
-            0
-          )} m.`,
-          descriptionPL: `${item.name} ma szacowaną średnicę około ${formatNumber(
-            item.diameterAverageMeters,
-            0
-          )} m.`,
-          level: "high",
-          time: formatDate(item.closeApproachDate),
-        });
-      });
-  }
-
-  return result;
 }
 
 function Metric({ label, value }: { label: string; value: number | string }) {
@@ -1157,7 +1031,7 @@ function HistoryItem({ alert, lang, isPreview = false }: { alert: NeoAlert; lang
       <p className="text-sm text-muted-foreground">{reason}</p><p className="text-xs text-muted-foreground">{isPreview ? (lang === "pl" ? "Podgląd dopasowania" : "Match preview") : (lang === "pl" ? "Kanał e-mail · zaakceptowano przez usługę pocztową" : "Email · accepted by mail service")} · {formatDate(alert.createdAtUtc)}</p>
 
       {alert.observedAtUtc ? <time className="mt-3 block text-xs text-muted-foreground" dateTime={alert.observedAtUtc}>
-        {new Date(alert.observedAtUtc).toISOString().slice(0, 16).replace("T", " ")} UTC
+        {alert.ruleType === 8 && (lang === "pl" ? "Prognozowany początek · " : "Predicted rise · ")}{new Date(alert.observedAtUtc).toISOString().slice(0, 16).replace("T", " ")} UTC
       </time> : <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-muted-foreground">
         <p>{alert.closeApproachDate}</p>
         <p>{formatNumber(alert.missDistanceLunar, 2)} LD</p>

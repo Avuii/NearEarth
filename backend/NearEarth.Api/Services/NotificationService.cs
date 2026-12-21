@@ -40,14 +40,14 @@ public class NotificationService
         try
         {
             var recipient = settings.Email.Trim().ToLowerInvariant();
-            var pending = alerts.Where(alert => !alert.IsWeatherAlert())
+            var pending = alerts.Where(alert => !alert.IsStandaloneAlert())
                 .GroupBy(alert => (alert.ObjectId, alert.CloseApproachDate))
                 .Select(group => CombineRules(group.ToList()))
                 .Where(alert => !_historyService.WasSent(ApproachKey(recipient, alert)) &&
                     !Enum.GetValues<AlertRuleType>().Any(rule => _historyService.WasSent(
                         $"{recipient}_{AlertEvaluationService.BuildAlertId(alert.ObjectId, alert.CloseApproachDate, rule)}")))
                 .ToList();
-            pending.AddRange(alerts.Where(alert => alert.IsWeatherAlert())
+            pending.AddRange(alerts.Where(alert => alert.IsStandaloneAlert())
                 .DistinctBy(alert => alert.AlertId)
                 .Where(alert => !_historyService.WasSent(DeliveryKey(recipient, alert))));
             if (pending.Count == 0 || shouldContinue?.Invoke() == false) return null;
@@ -74,7 +74,7 @@ public class NotificationService
     private static string ApproachKey(string recipient, NeoAlert alert) =>
         $"{recipient}_approach_{alert.ObjectId}_{alert.CloseApproachDate}";
 
-    private static string DeliveryKey(string recipient, NeoAlert alert) => alert.IsWeatherAlert()
+    private static string DeliveryKey(string recipient, NeoAlert alert) => alert.IsStandaloneAlert()
         ? $"{recipient}_{alert.AlertId}" : ApproachKey(recipient, alert);
 
     private async Task<List<NotificationResult>> SendPendingAlertsAsync(
@@ -99,7 +99,7 @@ public class NotificationService
             var recipient = settings.Email.Trim().ToLowerInvariant();
             var key = $"{recipient}_{alert.AlertId}";
 
-            if (_historyService.WasSent(key) || _historyService.WasSent(ApproachKey(recipient, alert)))
+            if (_historyService.WasSent(key) || (!alert.IsStandaloneAlert() && _historyService.WasSent(ApproachKey(recipient, alert))))
             {
                 results.Add(new NotificationResult
                 {

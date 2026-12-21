@@ -45,6 +45,10 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     let sceneSize;
     let jplLookups = 0;
     let auroraAvailable=false;
+    let asteroidPreviewStatus = "available";
+    let asteroidPreviewRequests = 0;
+    let mockSubscription;
+    let scheduledEmailPass;
     page.on("pageerror", error => errors.push(error.message));
     await page.clock.setFixedTime(clock);
     await page.addInitScript(() => {
@@ -53,6 +57,18 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     });
     await page.route("**/api/**", route => {
       const url = new URL(route.request().url());
+      if (url.pathname === "/api/alerts/preview" && route.request().method() === "POST") {
+        const settings = route.request().postDataJSON();
+        assert.equal(settings.email, "");
+        asteroidPreviewRequests++;
+        const date = "2026-11-29";
+        return route.fulfill({ json: {
+          sources: { "NASA NeoWs": asteroidPreviewStatus },
+          alerts: [{ alertId: "2000433_" + date + "_LargeObject", ruleType: 2, objectId: "2000433", objectName: "433 Eros",
+            closeApproachDate: date, reasonEn: "Estimated diameter is at least 300 meters.", reasonPl: "Szacowana średnica wynosi co najmniej 300 metrów.",
+            severity: "Medium", createdAtUtc: clock.toISOString() }]
+        } });
+      }
       if (url.pathname === "/api/archive/asteroids") return route.fulfill({ json: {
         startDate: url.searchParams.get("startDate"), endDate: url.searchParams.get("endDate"), total: 0, items: [],
         syncWindows: [{ startDate: "2026-11-29", endDate: "2026-12-05", retrievedAtUtc: clock.toISOString(), recordCount: 0 }],
@@ -92,7 +108,22 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
         submittedScale = settings.minimumRadioBlackout;
         submittedSpeed = settings.alertMinimumVelocityKmS;
         submittedDays = settings.alertUpcomingWithinDays;
-        return route.fulfill({ json: { id: "test-email-subscription", settings, enabled: true, checkIntervalMinutes: 15 } });
+        mockSubscription = { id: "test-email-subscription", settings, enabled: true, checkIntervalMinutes: 15, passReminders: [] };
+        return route.fulfill({ json: mockSubscription });
+      }
+      if (url.pathname === "/api/alerts/subscriptions/test-email-subscription" && route.request().method() === "GET") return route.fulfill({ json: mockSubscription });
+      if (url.pathname === "/api/alerts/subscriptions/test-email-subscription/history") return route.fulfill({ json: [] });
+      if (url.pathname === "/api/alerts/subscriptions/test-email-subscription/passes" && route.request().method() === "POST") {
+        const request = route.request().postDataJSON();
+        assert.deepEqual(Object.keys(request).sort(), ["name", "noradId", "riseAtUtc"]);
+        assert.ok(Date.parse(request.riseAtUtc) > clock.getTime());
+        scheduledEmailPass = { ...request, id: "test-pass", status: "pending", nextAttemptAtUtc: new Date(Date.parse(request.riseAtUtc) - 30 * 60000).toISOString() };
+        mockSubscription.passReminders = [scheduledEmailPass];
+        return route.fulfill({ json: scheduledEmailPass });
+      }
+      if (url.pathname === "/api/alerts/subscriptions/test-email-subscription/passes/test-pass" && route.request().method() === "DELETE") {
+        scheduledEmailPass.status = "cancelled";
+        return route.fulfill({ status: 204 });
       }
       if (url.pathname === "/api/space-weather/wind" || url.pathname === "/api/space-weather/magnetic") return route.fulfill({json:{...snapshot,sourceUrl:"https://services.swpc.noaa.gov/json/rtsw/",data:Array.from({length:36},(_,index)=>({time_tag:new Date(clock.getTime()-index*600000).toISOString(),active:true,overall_quality:0,proton_speed:420+index,proton_density:3+index/10,proton_temperature:100000+index*100,bt:5+index/10,bz_gsm:index%2===0?2:-2}))}});
       if (url.pathname === "/api/space-weather/kp") return route.fulfill({json:{...snapshot,data:[{time_tag:clock.toISOString(),Kp:3}]}});
@@ -131,6 +162,24 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
       return route.fulfill({ status: 503, json: { status: "unavailable" } });
     });
 
+    await page.goto(origin + "/#/asteroids/catalog");
+    await page.getByRole("heading", { name: "Asteroid database lookup" }).waitFor();
+    await page.getByRole("button", { name: "Notifications" }).click();
+    await page.getByRole("link", { name: "Large diameter object" }).waitFor();
+    await page.getByRole("button", { name: "Mark read", exact: true }).click();
+    await page.getByRole("link", { name: "Open notification center" }).click();
+    await page.getByRole("heading", { name: "Notification center" }).waitFor();
+    const storedNotices = () => page.evaluate(() => JSON.parse(localStorage.getItem("nearearth-monitoring-alerts")).notices);
+    assert.equal((await storedNotices()).filter(notice => notice.category === "asteroid").length, 1);
+    await page.getByRole("button", { name: "Check now" }).click();
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem("nearearth-monitoring-alerts")).asteroidMonitor.status === "available");
+    assert.equal((await storedNotices()).find(notice => notice.category === "asteroid").read, true);
+    asteroidPreviewStatus = "stale";
+    await page.getByRole("button", { name: "Check now" }).click();
+    await page.getByText("Stale archived data", { exact: true }).waitFor();
+    assert.equal((await storedNotices()).filter(notice => notice.category === "asteroid").length, 1);
+    assert.ok(asteroidPreviewRequests >= 3);
+    asteroidPreviewStatus = "available";
     await page.goto(origin + "/#/asteroids/catalog");
     await page.getByRole("heading", { name: "Asteroid database lookup" }).waitFor();
     assert.ok(await page.locator("footer").evaluate(node => node.getBoundingClientRect().bottom >= innerHeight - 1));
@@ -241,6 +290,16 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     assert.equal(submittedScale, 3);
     assert.equal(submittedSpeed, 15);
     assert.equal(submittedDays, 3);
+
+    await page.goto(origin + "/#/satellites/passes?id=25544&group=stations");
+    await page.getByRole("button", { name: "Calculate" }).click();
+    await page.getByRole("button", { name: "Schedule email reminder" }).first().click();
+    await page.getByRole("button", { name: "Email scheduled" }).waitFor();
+    assert.equal(scheduledEmailPass.noradId, 25544);
+    await page.getByRole("link", { name: "Manage subscriptions" }).click();
+    await page.getByRole("button", { name: "Cancel email reminder" }).click();
+    await page.getByText("Cancelled", { exact: true }).first().waitFor();
+    assert.equal(scheduledEmailPass.status, "cancelled");
 
     await page.goto(origin + "/#/space-weather/geomagnetic");
     await page.getByRole("heading", { name: "Definitive Kp archive" }).waitFor();

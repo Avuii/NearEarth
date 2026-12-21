@@ -25,13 +25,47 @@ public class AlertSubscriptionsController(AlertSubscriptionStore subscriptions, 
     [HttpDelete("{id:guid}")]
     public IActionResult Disable(Guid id) => subscriptions.Disable(id) ? NoContent() : NotFound();
 
+    [HttpGet("{id:guid}/passes")]
+    public IActionResult Passes(Guid id)
+    {
+        var subscription = subscriptions.Get(id);
+        return subscription is null ? NotFound() : Ok(subscription.PassReminders.OrderBy(item => item.RiseAtUtc));
+    }
+
+    [HttpPost("{id:guid}/passes")]
+    [EnableRateLimiting("Monitoring")]
+    public IActionResult SchedulePass(Guid id, [FromBody] SatellitePassReminderRequest request)
+    {
+        var now = DateTime.UtcNow;
+        if (request.NoradId is < 1 or > 999999999 || string.IsNullOrWhiteSpace(request.Name) ||
+            request.Name.Length > 120 || request.Name.Any(char.IsControl) ||
+            request.RiseAtUtc.UtcDateTime <= now || request.RiseAtUtc.UtcDateTime > now.AddDays(30))
+            return BadRequest(new { message = "Choose a valid satellite pass within the next 30 days." });
+        if (subscriptions.Get(id) is null) return NotFound();
+        var reminder = subscriptions.SchedulePass(id, request, now);
+        return reminder is null ? Conflict(new { message = "Enable your email subscription and keep at most 20 upcoming reminders." }) : Ok(reminder);
+    }
+
+    [HttpDelete("{id:guid}/passes/{reminderId}")]
+    [EnableRateLimiting("Monitoring")]
+    public IActionResult CancelPass(Guid id, string reminderId)
+        => subscriptions.CancelPass(id, reminderId) ? NoContent() : NotFound();
+
+    [HttpGet("{id:guid}/history")]
+    public IActionResult History(Guid id, [FromServices] NotificationHistoryService history)
+    {
+        var subscription = subscriptions.Get(id);
+        if (subscription is null) return NotFound();
+        var alerts = history.GetRecipientHistory(subscription.Settings.Email);
+        alerts.AddRange(subscription.PassReminders.Where(item => item.Status == "sent" && item.SentAtUtc.HasValue)
+            .Select(item => item.CreateAlert(item.SentAtUtc!.Value)));
+        return Ok(alerts.OrderByDescending(item => item.CreatedAtUtc));
+    }
+
     private IActionResult Save(Guid? id, EmailAlertSettings settings, bool enabled)
     {
         var error = AlertSettingsValidation.Normalize(settings);
         if (error != null) return BadRequest(new { message = error });
-        if (!settings.HasAsteroidRules() && !settings.HasWeatherRules())
-            return BadRequest(new { message = "Enable at least one alert rule" });
-
         var subscription = subscriptions.Save(id, settings, enabled);
         return subscription == null ? NotFound() : Ok(ToResponse(subscription));
     }
@@ -56,7 +90,9 @@ public class AlertSubscriptionsController(AlertSubscriptionStore subscriptions, 
         subscription.LastCheckedAtUtc,
         subscription.LastSentAtUtc,
         subscription.LastError,
-        NextCheckAtUtc = subscription.Enabled ? AlertSubscriptionStore.NextCheckAt(subscription, DateTime.UtcNow, TimeSpan.FromMinutes(Math.Clamp(configuration.GetValue("Email:CheckIntervalMinutes", 15), 1, 1440))) : (DateTime?)null,
+        subscription.PassReminders,
+        NextCheckAtUtc = subscription.Enabled && (subscription.Settings.HasAsteroidRules() || subscription.Settings.HasWeatherRules())
+            ? AlertSubscriptionStore.NextCheckAt(subscription, DateTime.UtcNow, TimeSpan.FromMinutes(Math.Clamp(configuration.GetValue("Email:CheckIntervalMinutes", 15), 1, 1440))) : (DateTime?)null,
         CheckIntervalMinutes = Math.Clamp(configuration.GetValue("Email:CheckIntervalMinutes", 15), 1, 1440)
     };
 }

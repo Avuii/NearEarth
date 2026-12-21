@@ -72,6 +72,18 @@ export interface AlertSubscription {
   lastError: string | null;
   checkIntervalMinutes: number;
   nextCheckAtUtc?: string | null;
+  passReminders?: SatellitePassReminder[];
+}
+
+export interface SatellitePassReminder {
+  id: string;
+  noradId: number;
+  name: string;
+  riseAtUtc: string;
+  nextAttemptAtUtc: string;
+  status: "pending" | "sent" | "expired" | "cancelled";
+  sentAtUtc?: string | null;
+  lastError?: string | null;
 }
 
 export async function getDashboardData(startDate?: string, endDate?: string, forceRefresh = false, allowArchivedFallback = false) {
@@ -185,8 +197,9 @@ export async function checkEmailAlerts(settings: EmailAlertSettings) {
   return result;
 }
 
-export async function getEmailAlertHistory() {
-  const response = await fetch(`${API_URL}/api/alerts/history`);
+export async function getEmailAlertHistory(subscriptionId?: string | null) {
+  const path = subscriptionId ? `/api/alerts/subscriptions/${encodeURIComponent(subscriptionId)}/history` : "/api/alerts/history";
+  const response = await fetch(`${API_URL}${path}`);
 
   if (!response.ok) {
     throw new Error("Failed to fetch email alert history");
@@ -199,6 +212,21 @@ export async function getAlertSubscription(id: string): Promise<AlertSubscriptio
   const response = await fetch(`${API_URL}/api/alerts/subscriptions/${encodeURIComponent(id)}`);
   if (response.status === 404) return null;
   return readSubscriptionResponse(response);
+}
+
+export async function scheduleSatellitePass(id: string, noradId: number, name: string, rise: number): Promise<SatellitePassReminder> {
+  const response = await fetch(`${API_URL}/api/alerts/subscriptions/${encodeURIComponent(id)}/passes`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ noradId, name, riseAtUtc: new Date(rise).toISOString() }),
+  });
+  if (!response.ok) throw new Error("Could not schedule email reminder");
+  return response.json();
+}
+
+export async function cancelSatellitePass(id: string, reminderId: string): Promise<void> {
+  const response = await fetch(`${API_URL}/api/alerts/subscriptions/${encodeURIComponent(id)}/passes/${encodeURIComponent(reminderId)}`, { method: "DELETE" });
+  if (!response.ok) throw new Error("Could not cancel email reminder");
 }
 
 export async function saveAlertSubscription(settings: EmailAlertSettings, id?: string, enabled = true): Promise<AlertSubscription> {
@@ -224,7 +252,7 @@ async function readSubscriptionResponse(response: Response): Promise<AlertSubscr
 }
 
 export async function previewAlertRules(settings: EmailAlertSettings): Promise<{alerts: NeoAlert[]; sources: Record<string,string>}> {
-  const response = await fetch(API_URL + "/api/alerts/preview", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(settings)});
+  const response = await fetch(API_URL + "/api/alerts/preview", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ ...settings, email: "" })});
   if(!response.ok) throw new Error("Could not preview rules");
   return response.json();
 }

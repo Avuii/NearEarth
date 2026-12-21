@@ -70,6 +70,18 @@ public class NotificationHistoryService
                 .ToList();
         }
     }
+
+    public List<NeoAlert> GetRecipientHistory(string email)
+    {
+        var recipient = email.Trim().ToLowerInvariant();
+        lock (_lock)
+        {
+            return _history.Where(alert => alert.RuleType != AlertRuleType.SatellitePass &&
+                    (_sentKeys.Contains($"{recipient}_{alert.AlertId}") ||
+                    (!alert.IsStandaloneAlert() && _sentKeys.Contains($"{recipient}_approach_{alert.ObjectId}_{alert.CloseApproachDate}"))))
+                .OrderByDescending(alert => alert.CreatedAtUtc).DistinctBy(alert => alert.AlertId).ToList();
+        }
+    }
 }
 
 public class NotificationHistoryState

@@ -17,6 +17,7 @@ public class AutomaticAlertProcessor(
     {
         var feeds = new Dictionary<(string Date, int Days), Task<DashboardResponse>>();
         var startedAtUtc = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        await CheckDuePassesAsync(cancellationToken);
         Task<SourceSnapshot<SpaceWeather.ProductData>>? kpFeed = null;
         Task<SourceSnapshot<SpaceWeather.ProductData>>? scalesFeed = null;
         foreach (var subscription in subscriptions.GetDue(startedAtUtc, interval))
@@ -93,6 +94,46 @@ public class AutomaticAlertProcessor(
                 subscriptions.CompleteCheck(subscription, startedAtUtc, false, subscription.Settings.Language == "pl"
                     ? "Nie udało się sprawdzić alertów. Kolejna próba nastąpi automatycznie."
                     : "Could not check alerts. The next attempt will run automatically.");
+            }
+        }
+    }
+
+    public async Task CheckDuePassesAsync(CancellationToken cancellationToken)
+    {
+        var sourceClock = clock ?? TimeProvider.System;
+        var due = subscriptions.GetDuePassReminders(sourceClock.GetUtcNow().UtcDateTime);
+        foreach (var subscription in due)
+        {
+            foreach (var reminder in subscription.PassReminders)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var now = sourceClock.GetUtcNow().UtcDateTime;
+                var recipient = subscription.Settings.Email;
+                if (reminder.RiseAtUtc <= now)
+                {
+                    subscriptions.CompletePass(subscription.Id, reminder.Id, recipient, now, false, null);
+                    continue;
+                }
+
+                bool CanSend() => subscriptions.CanSendPass(subscription.Id, reminder.Id, recipient, sourceClock.GetUtcNow().UtcDateTime);
+                if (!CanSend()) continue;
+                try
+                {
+                    var settings = AlertStorage.Copy(subscription.Settings);
+                    settings.Language = reminder.Language;
+                    var results = await notificationService.SendEmailAlertsAsync([reminder.CreateAlert(now)],
+                        settings, cancellationToken, CanSend);
+                    var result = results.FirstOrDefault();
+                    if (result is not null)
+                        subscriptions.CompletePass(subscription.Id, reminder.Id, recipient, sourceClock.GetUtcNow().UtcDateTime,
+                            result.Success, result.Success ? null : "Email provider did not accept the reminder.");
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    logger.LogWarning("Satellite pass reminder failed for subscription {SubscriptionId}.", subscription.Id);
+                    subscriptions.CompletePass(subscription.Id, reminder.Id, recipient, sourceClock.GetUtcNow().UtcDateTime, false,
+                        "Email reminder could not be sent. A retry is scheduled before the pass.");
+                }
             }
         }
     }

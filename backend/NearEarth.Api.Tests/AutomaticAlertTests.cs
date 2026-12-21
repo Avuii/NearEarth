@@ -21,6 +21,94 @@ public class AutomaticAlertTests : IDisposable
     private string HistoryPath => Path.Combine(_directory, "history.json");
 
     [Fact]
+    public async Task SatellitePassRemindersSurviveRestartAndSendOnceBeforeThePass()
+    {
+        var clock = new WeatherClock();
+        var store = new AlertSubscriptionStore(SubscriptionsPath);
+        var settings = Settings("viewer@example.org");
+        settings.EnableVeryClose = false;
+        var subscription = store.Save(null, settings)!;
+        var start = clock.Now.UtcDateTime;
+        Assert.Equal(Timeout.InfiniteTimeSpan, store.GetNextDelay(start, TimeSpan.FromMinutes(15)));
+        var request = new SatellitePassReminderRequest(25544, "ISS (ZARYA)", clock.Now.AddHours(1));
+        var reminder = store.SchedulePass(subscription.Id, request, start)!;
+        Assert.Equal(reminder.Id, store.SchedulePass(subscription.Id, request, start)!.Id);
+        Assert.Equal(TimeSpan.FromMinutes(30), store.GetNextDelay(start, TimeSpan.FromMinutes(15)));
+        var deliveries = 0;
+        using var handler = new StubHandler(async message =>
+        {
+            Assert.Equal("api.resend.com", message.RequestUri!.Host);
+            using var body = JsonDocument.Parse(await message.Content!.ReadAsStringAsync());
+            Assert.Equal("viewer@example.org", body.RootElement.GetProperty("to")[0].GetString());
+            Assert.Contains("satellite pass reminder", body.RootElement.GetProperty("subject").GetString());
+            Assert.Contains("NORAD 25544", body.RootElement.GetProperty("text").GetString());
+            Assert.DoesNotContain("Diameter", body.RootElement.GetProperty("text").GetString());
+            deliveries++;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"id\":\"accepted\"}") };
+        });
+        var restored = new AlertSubscriptionStore(SubscriptionsPath);
+        var history = new NotificationHistoryService(HistoryPath);
+        await Processor(restored, handler, history, clock: clock).CheckDueAsync(TimeSpan.FromMinutes(15), default);
+        Assert.Equal(0, deliveries);
+        clock.Now = clock.Now.AddMinutes(30);
+        await Processor(restored, handler, history, clock: clock).CheckDueAsync(TimeSpan.FromMinutes(15), default);
+        Assert.Equal(1, deliveries);
+        Assert.Equal("sent", Assert.Single(restored.Get(subscription.Id)!.PassReminders).Status);
+        await Processor(new AlertSubscriptionStore(SubscriptionsPath), handler, new NotificationHistoryService(HistoryPath), clock: clock).CheckDuePassesAsync(default);
+        Assert.Equal(1, deliveries);
+        Assert.Equal(AlertRuleType.SatellitePass, Assert.Single(history.GetHistory()).RuleType);
+    }
+
+    [Fact]
+    public async Task FailedPassRemindersRetryBeforeRiseButCancelledAndExpiredPassesDoNotSend()
+    {
+        var clock = new WeatherClock();
+        var store = new AlertSubscriptionStore(SubscriptionsPath);
+        var subscription = store.Save(null, Settings("viewer@example.org"))!;
+        var request = new SatellitePassReminderRequest(25544, "ISS", clock.Now.AddMinutes(20));
+        var reminder = store.SchedulePass(subscription.Id, request, clock.Now.UtcDateTime)!;
+        var cancelled = store.SchedulePass(subscription.Id, new SatellitePassReminderRequest(20580, "Hubble", clock.Now.AddMinutes(10)), clock.Now.UtcDateTime)!;
+        Assert.True(store.CancelPass(subscription.Id, cancelled.Id));
+        var idempotencyKeys = new HashSet<string>();
+        using var handler = new StubHandler(message =>
+        {
+            idempotencyKeys.Add(Assert.Single(message.Headers.GetValues("Idempotency-Key")));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        });
+        var processor = Processor(store, handler, new NotificationHistoryService(), clock: clock);
+        await processor.CheckDuePassesAsync(default);
+        Assert.Equal(1, handler.Calls);
+        Assert.NotNull(store.Get(subscription.Id)!.PassReminders.Single(item => item.Id == reminder.Id).LastError);
+        await processor.CheckDuePassesAsync(default);
+        Assert.Equal(1, handler.Calls);
+        clock.Now = clock.Now.AddMinutes(5);
+        await processor.CheckDuePassesAsync(default);
+        Assert.Equal(2, handler.Calls);
+        clock.Now = clock.Now.AddMinutes(16);
+        await processor.CheckDuePassesAsync(default);
+        Assert.Equal(2, handler.Calls);
+        Assert.Equal("expired", store.Get(subscription.Id)!.PassReminders.Single(item => item.Id == reminder.Id).Status);
+        Assert.Single(idempotencyKeys);
+    }
+
+    [Fact]
+    public void ChangingRecipientClearsPassRemindersAndDisabledSubscriptionCannotSchedule()
+    {
+        var clock = new WeatherClock();
+        var store = new AlertSubscriptionStore(SubscriptionsPath);
+        var subscription = store.Save(null, Settings("first@example.org"))!;
+        var request = new SatellitePassReminderRequest(25544, "ISS", clock.Now.AddHours(1));
+        var reminder = store.SchedulePass(subscription.Id, request, clock.Now.UtcDateTime)!;
+        Assert.True(store.CancelPass(subscription.Id, reminder.Id));
+        // A provider confirmation arriving just after cancellation must preserve the true delivery status.
+        store.CompletePass(subscription.Id, reminder.Id, "first@example.org", clock.Now.UtcDateTime, true, null);
+        Assert.Equal("sent", Assert.Single(store.Get(subscription.Id)!.PassReminders).Status);
+        Assert.Empty(store.Save(subscription.Id, Settings("second@example.org"))!.PassReminders);
+        Assert.True(store.Disable(subscription.Id));
+        Assert.Null(store.SchedulePass(subscription.Id, request, clock.Now.UtcDateTime));
+    }
+
+    [Fact]
     public async Task ScheduledNoaaScalesUseObservedLevelsAndDeduplicateAcrossUpdates()
     {
         var store = new AlertSubscriptionStore(SubscriptionsPath);

@@ -8,7 +8,8 @@ import { LabSlider,LabToggle } from "./simulation-controls";
 import { SatelliteGroupSelect,SatelliteSearchSelect } from "./satellite-search-select";
 import { ObservationLocationSelector,ObservationMap,readObservationLocation,saveObservationLocation,validLocation } from "./observation-location";
 import { getCatalog,getSatellite,type WatchedSatellite } from "./satellite-api";
-import { addPassReminder } from "./monitoring-alerts";
+import { addPassReminder, usePreferences } from "./monitoring-alerts";
+import { getAlertSubscription, scheduleSatellitePass, type AlertSubscription, type SatellitePassReminder } from "../services/nearEarthApi";
 import { dayMs,type Elements } from "./orbits";
 import { SkyPlot } from "./sky-plot";
 import { GroundTrackMap } from "./ground-track";
@@ -30,7 +31,7 @@ function icsPass(pass:Pass) {
   const url=URL.createObjectURL(new Blob([content],{type:"text/calendar;charset=utf-8"}));
   const anchor=document.createElement("a");anchor.href=url;anchor.download="nearearth-pass-"+pass.object.noradId+".ics";anchor.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-function PassCard({pass,lang,group,scheduled,onReminder,onSelect,watched,onWatch,localTime}:{pass:Pass;lang:Language;group:string;scheduled:boolean;onReminder:()=>void;onSelect:()=>void;watched:boolean;onWatch?:(item:WatchedSatellite)=>void;localTime:boolean}) {
+function PassCard({pass,lang,group,scheduled,onReminder,onSelect,watched,onWatch,localTime,emailReminder,emailBusy,onEmailReminder}:{pass:Pass;lang:Language;group:string;scheduled:boolean;onReminder:()=>void;onSelect:()=>void;watched:boolean;onWatch?:(item:WatchedSatellite)=>void;localTime:boolean;emailReminder?:SatellitePassReminder;emailBusy:boolean;onEmailReminder?:()=>void}) {
   const t=(en:string,pl:string)=>tr(lang,en,pl);
   const fmt=(time:number)=>localTime?new Date(time).toLocaleString(lang,{year:"numeric",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",timeZoneName:"short"}):formatUtc(time);
   const [copied,setCopied]=useState(false);
@@ -42,7 +43,10 @@ function PassCard({pass,lang,group,scheduled,onReminder,onSelect,watched,onWatch
       <button className="lab-view-button" type="button" onClick={()=>icsPass(pass)}><CalendarDays className="size-4"/>ICS</button>
       {onWatch&&<button className="lab-view-button" type="button" aria-pressed={watched} onClick={()=>onWatch({id:pass.object.noradId,name:pass.object.name,group,updatedAt:new Date().toISOString()})}><Star className="size-4"/>{watched?t("Unwatch","Usuń z obserwowanych"):t("Watch","Obserwuj")}</button>}
       <button className="lab-view-button" type="button" onClick={async()=>{try{await navigator.clipboard.writeText(pass.object.name+" · "+formatUtc(pass.rise)+" – "+formatUtc(pass.set)+" · "+pass.elevation.toFixed(1)+"°");setCopied(true);}catch{setCopied(false);}}}><Copy className="size-4"/>{copied?t("Copied","Skopiowano"):t("Copy","Kopiuj")}</button>
-      {!pass.clipped&&pass.rise>Date.now()&&<Button size="sm" variant="outline" type="button" disabled={scheduled} onClick={onReminder}>{scheduled?t("Reminder set","Ustawiono przypomnienie"):t("Set in-app reminder","Ustaw przypomnienie")}</Button>}</div>
+      {!pass.clipped&&pass.rise>Date.now()&&<><Button size="sm" variant="outline" type="button" disabled={scheduled} onClick={onReminder}>{scheduled?t("Reminder set","Ustawiono przypomnienie"):t("Set in-app reminder","Ustaw przypomnienie")}</Button>
+        {onEmailReminder&&<Button size="sm" variant="outline" type="button" disabled={emailBusy || emailReminder?.status === "pending" || emailReminder?.status === "sent"} onClick={onEmailReminder}>
+          {emailReminder?.status === "sent" ? t("Email sent","E-mail wysłany") : emailReminder?.status === "pending" ? t("Email scheduled","E-mail zaplanowany") : t("Schedule email reminder","Zaplanuj e-mail")}
+        </Button>}</>}</div>
   </Card>;
 }
 
@@ -63,7 +67,29 @@ export function SatelliteObservationPlanner({lang,watched=[],onWatch}:{lang:Lang
   const [selected,setSelected]=useState<Pass|null>(null);
   const [detailView,setDetailView]=useState<"sky"|"ground">("sky");
   const [calendarDay,setCalendarDay]=useState(""),[filterSatellite,setFilterSatellite]=useState(""),[optical,setOptical]=useState(false),[sort,setSort]=useState("time"),[view,setView]=useState<"cards"|"table">("cards"),[localTime,setLocalTime]=useState(false),[page,setPage]=useState(1);
-  const [scheduled,setScheduled]=useState<string[]>([]),[now,setNow]=useState(Date.now);
+  const [now,setNow]=useState(Date.now);
+  const monitoring = usePreferences();
+  const [emailSubscription, setEmailSubscription] = useState<AlertSubscription | null>(null);
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [emailError, setEmailError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const subscriptionId = localStorage.getItem("nearearth-alert-subscription");
+    if (subscriptionId) void getAlertSubscription(subscriptionId).then(subscription => {
+      if (active) setEmailSubscription(subscription);
+    }).catch(() => { if (active) setEmailError(true); });
+    return () => { active = false; };
+  }, []);
+  async function scheduleEmail(pass: Pass) {
+    if (!emailSubscription?.enabled || emailBusy) return;
+    setEmailBusy(true);
+    setEmailError(false);
+    try {
+      const start = await scheduleSatellitePass(emailSubscription.id, pass.object.noradId, pass.object.name, pass.rise);
+      setEmailSubscription(current => current ? { ...current, passReminders: [...(current.passReminders ?? []).filter(item => item.id !== start.id), start] } : current);
+    } catch { setEmailError(true); }
+    finally { setEmailBusy(false); }
+  }
   useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),1000);return()=>window.clearInterval(timer);},[]);
   const ids=id.split(",").map(value=>value.trim()).filter(validId).map(Number);
   const add=(item:SelectedSatellite)=>{setSelectedLabels(current=>({...current,[item.id]:item}));setId(current=>{const values=current.split(",").map(value=>value.trim()).filter(validId);return [...new Set([...values,String(item.id)])].slice(0,maxObjects).join(",");});};
@@ -101,6 +127,8 @@ export function SatelliteObservationPlanner({lang,watched=[],onWatch}:{lang:Lang
   const next=passes.find(pass=>!pass.clipped&&pass.rise>now);
   const missing=request?.ids.filter(noradId=>snapshot&&!snapshot.objects.some(object=>object.noradId===noradId));
   const groupFor=(pass:Pass)=>request?.groupsById[pass.object.noradId]??request?.group??group;
+  const emailReminderFor = (pass: Pass) => emailSubscription?.passReminders?.find(item => item.noradId === pass.object.noradId && Math.round(Date.parse(item.riseAtUtc) / 60000) === Math.round(pass.rise / 60000));
+  const inAppScheduled = (pass: Pass) => {const key = `${pass.object.noradId}:${Math.round(pass.rise / 60000)}`;return monitoring.reminders.some(item => item.id === key) || monitoring.notices.some(item => item.id === "pass:" + key);};
   const submit=()=>{
     const values=id.split(",").map(value=>value.trim());
     const begin=Date.parse(from+"Z"),end=Date.parse(to+"Z");
@@ -110,6 +138,7 @@ export function SatelliteObservationPlanner({lang,watched=[],onWatch}:{lang:Lang
     setRequest({ids:groupSample?[]:[...new Set(values.map(Number))],group,sampleSize:Math.min(maxObjects,Math.max(1,Number(sampleSize)||1)),groupsById:Object.fromEntries(Object.values(selectedLabels).map(item=>[item.id,item.group])),lat:Number(location.lat),lon:Number(location.lon),min,from:begin,to:end});
   };
   return <div className="space-y-4"><PageTitle title={t("Pass predictions","Prognozy przelotów")} description={t("Plan geometric satellite passes and inspect their predicted local sky trajectories.","Zaplanuj geometryczne przeloty satelitów i sprawdź ich przewidywane trajektorie na lokalnym niebie.")}/>
+    <Card className="solar-panel"><div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-semibold">{t("Pass email reminders", "Przypomnienia e-mail o przelotach")}</h2><p className="text-xs text-muted-foreground">{emailSubscription?.enabled ? t("Schedule an email for a predicted pass. The server sends it up to 30 minutes beforehand, even when the browser is closed.", "Zaplanuj e-mail o prognozowanym przelocie. Serwer wyśle go do 30 minut przed początkiem, także po zamknięciu przeglądarki.") : t("Enable an email subscription to schedule reminders on the server.", "Włącz subskrypcję e-mail, aby planować przypomnienia na serwerze.")}</p></div><Link className="lab-view-button" to="/alerts/subscriptions">{t("Manage subscriptions", "Zarządzaj subskrypcjami")}</Link></div>{emailError&&<p role="alert" className="text-sm text-amber-300">{t("Email reminder service unavailable or subscription limit reached.", "Usługa przypomnień e-mail jest niedostępna lub osiągnięto limit subskrypcji.")}</p>}</Card>
     <form className="space-y-3" onSubmit={event=>{event.preventDefault();submit();}}>
     <div className="science-workspace"><Card className="solar-panel"><h2 className="font-semibold">{t("Select satellites","Wybierz satelity")}</h2><SatelliteGroupSelect group={group} onChange={setGroup} lang={lang}/>
       <LabToggle label={t("Sample a source group","Próbka grupy źródłowej")} checked={groupSample} onChange={setGroupSample}/>
@@ -139,7 +168,7 @@ export function SatelliteObservationPlanner({lang,watched=[],onWatch}:{lang:Lang
         <Card className="solar-panel"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">{t("Predictions","Prognozy")} · {visiblePasses.length}</h2><div className="explorer-tabs">{(["cards","table"] as const).map(item=><button key={item} type="button" aria-pressed={view===item} onClick={()=>setView(item)}>{item==="cards"?t("Cards","Karty"):t("Table","Tabela")}</button>)}</div></div>
           <div className="flex flex-wrap gap-2"><select className="lab-select" aria-label={t("Observation day","Dzień obserwacji")} value={calendarDay} onChange={event=>{setCalendarDay(event.target.value);setPage(1);}}><option value="">{t("All dates","Wszystkie daty")}</option>{days.map(date=><option key={date}>{date}</option>)}</select><select className="lab-select" aria-label={t("Filter satellite","Filtr satelity")} value={filterSatellite} onChange={event=>{setFilterSatellite(event.target.value);setPage(1);}}><option value="">{t("All satellites","Wszystkie satelity")}</option>{snapshot.objects.map(object=><option key={object.noradId} value={object.noradId}>{object.name}</option>)}</select><select className="lab-select" aria-label={t("Sort passes","Sortuj przeloty")} value={sort} onChange={event=>{setSort(event.target.value);setPage(1);}}><option value="time">{t("Time","Czas")}</option><option value="elevation">{t("Highest elevation","Najwyższa elewacja")}</option></select><LabToggle label={t("Optical potential only","Tylko możliwa widoczność")} checked={optical} onChange={value=>{setOptical(value);setPage(1);}}/><LabToggle label={t("Local time","Czas lokalny")} checked={localTime} onChange={setLocalTime}/></div>
           {!visiblePasses.length&&<p className="solar-empty" role="status">{t("No passes reach this elevation in the selected window.","W tym okresie żaden przelot nie osiąga wybranej elewacji.")}</p>}
-          {view==="cards"?<div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{visiblePasses.slice((currentPage-1)*12,currentPage*12).map(pass=>{const passKey=pass.object.noradId+":"+pass.rise;return <PassCard key={passKey} pass={pass} lang={lang} group={groupFor(pass)} scheduled={scheduled.includes(passKey)} onReminder={()=>{addPassReminder({objectId:pass.object.noradId,group:groupFor(pass),name:pass.object.name,rise:pass.rise});setScheduled(current=>[...current,passKey]);}} onSelect={()=>setSelected(pass)} watched={watched.some(item=>item.id===pass.object.noradId)} onWatch={onWatch} localTime={localTime}/>;})}</div>:<div className="overflow-x-auto"><table className="solar-event-table"><thead><tr>{[t("Satellite","Satelita"),t("Rise","Początek"),t("Peak","Maksimum"),t("Set","Koniec"),t("Elevation","Elewacja"),t("Trajectory","Trajektoria")].map(label=><th key={label}>{label}</th>)}</tr></thead><tbody>{visiblePasses.slice((currentPage-1)*12,currentPage*12).map(pass=><tr key={pass.object.noradId+":"+pass.rise}><td>{pass.object.name}</td>{[pass.rise,pass.peak,pass.set].map(time=><td key={time}>{localTime?new Date(time).toLocaleString(lang):formatUtc(time)}</td>)}<td>{pass.elevation.toFixed(1)}°</td><td><button className="lab-view-button" onClick={()=>setSelected(pass)}>{t("Sky plot","Wykres nieba")}</button></td></tr>)}</tbody></table></div>}
+          {view==="cards"?<div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{visiblePasses.slice((currentPage-1)*12,currentPage*12).map(pass=>{const passKey=pass.object.noradId+":"+pass.rise;return <PassCard key={passKey} pass={pass} lang={lang} group={groupFor(pass)} scheduled={inAppScheduled(pass)} onReminder={()=>addPassReminder({objectId:pass.object.noradId,group:groupFor(pass),name:pass.object.name,rise:pass.rise})} emailReminder={emailReminderFor(pass)} emailBusy={emailBusy} onEmailReminder={emailSubscription?.enabled ? ()=>void scheduleEmail(pass) : undefined} onSelect={()=>setSelected(pass)} watched={watched.some(item=>item.id===pass.object.noradId)} onWatch={onWatch} localTime={localTime}/>;})}</div>:<div className="overflow-x-auto"><table className="solar-event-table"><thead><tr>{[t("Satellite","Satelita"),t("Rise","Początek"),t("Peak","Maksimum"),t("Set","Koniec"),t("Elevation","Elewacja"),t("Trajectory","Trajektoria")].map(label=><th key={label}>{label}</th>)}</tr></thead><tbody>{visiblePasses.slice((currentPage-1)*12,currentPage*12).map(pass=><tr key={pass.object.noradId+":"+pass.rise}><td>{pass.object.name}</td>{[pass.rise,pass.peak,pass.set].map(time=><td key={time}>{localTime?new Date(time).toLocaleString(lang):formatUtc(time)}</td>)}<td>{pass.elevation.toFixed(1)}°</td><td><button className="lab-view-button" onClick={()=>setSelected(pass)}>{t("Sky plot","Wykres nieba")}</button>{emailSubscription?.enabled && !pass.clipped && pass.rise > now && <Button size="sm" variant="outline" disabled={emailBusy || ["pending","sent"].includes(emailReminderFor(pass)?.status ?? "")} onClick={()=>void scheduleEmail(pass)}>{["pending","sent"].includes(emailReminderFor(pass)?.status ?? "") ? t("Email scheduled","E-mail zaplanowany") : t("Schedule email reminder","Zaplanuj e-mail")}</Button>}</td></tr>)}</tbody></table></div>}
           {pageCount>1&&<div className="flex justify-end gap-2 items-center"><button className="lab-view-button" disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>{t("Previous","Wstecz")}</button><span className="text-xs">{currentPage}/{pageCount}</span><button className="lab-view-button" disabled={currentPage>=pageCount} onClick={()=>setPage(currentPage+1)}>{t("Next","Dalej")}</button></div>}
         </Card>
         {selected&&<Card className="solar-panel"><div className="flex justify-between gap-2"><h2 className="font-semibold">{selected.object.name} · {formatUtc(selected.peak)}</h2><button className="lab-view-button" onClick={()=>setSelected(null)} aria-label={t("Close trajectory","Zamknij trajektorię")}><X className="size-4"/></button></div><div className="explorer-tabs w-fit"><button type="button" aria-pressed={detailView==="sky"} onClick={()=>setDetailView("sky")}>{t("Sky trajectory","Trajektoria na niebie")}</button><button type="button" aria-pressed={detailView==="ground"} onClick={()=>setDetailView("ground")}>{t("Ground track","Ślad naziemny")}</button></div>{detailView==="sky"?<SkyPlot pass={selected} lang={lang} lat={request.lat} lon={request.lon}/>:<GroundTrackMap object={selected.object} time={selected.peak} lang={lang}/>}</Card>}
