@@ -43,7 +43,7 @@ public class AlertSubscriptionsController(AlertSubscriptionStore subscriptions, 
             return BadRequest(new { message = "Choose a valid satellite pass within the next 30 days." });
         if (subscriptions.Get(id) is null) return NotFound();
         var reminder = subscriptions.SchedulePass(id, request, now);
-        return reminder is null ? Conflict(new { message = "Enable your email subscription and keep at most 20 upcoming reminders." }) : Ok(reminder);
+        return reminder is null ? Conflict(new { message = "Enable a notification channel and keep at most 20 upcoming reminders." }) : Ok(reminder);
     }
 
     [HttpDelete("{id:guid}/passes/{reminderId}")]
@@ -56,15 +56,15 @@ public class AlertSubscriptionsController(AlertSubscriptionStore subscriptions, 
     {
         var subscription = subscriptions.Get(id);
         if (subscription is null) return NotFound();
-        var alerts = history.GetRecipientHistory(subscription.Settings.Email);
-        alerts.AddRange(subscription.PassReminders.Where(item => item.Status == "sent" && item.SentAtUtc.HasValue)
+        var alerts = subscription.Settings.Email.Length > 0 ? history.GetRecipientHistory(subscription.Settings.Email) : [];
+        alerts.AddRange(subscription.PassReminders.Where(item => item.Status is "sent" or "partial" && item.SentAtUtc.HasValue)
             .Select(item => item.CreateAlert(item.SentAtUtc!.Value)));
         return Ok(alerts.OrderByDescending(item => item.CreatedAtUtc));
     }
 
     private IActionResult Save(Guid? id, EmailAlertSettings settings, bool enabled)
     {
-        var error = AlertSettingsValidation.Normalize(settings);
+        var error = AlertSettingsValidation.Normalize(settings, requireEmail: false);
         if (error != null) return BadRequest(new { message = error });
         var subscription = subscriptions.Save(id, settings, enabled);
         return subscription == null ? NotFound() : Ok(ToResponse(subscription));
@@ -76,6 +76,7 @@ public class AlertSubscriptionsController(AlertSubscriptionStore subscriptions, 
     {
         var subscription = subscriptions.Get(id);
         if (subscription is null) return NotFound();
+        if (!subscription.Settings.EmailEnabled) return BadRequest(new { message = "Email channel is disabled." });
         var error = AlertSettingsValidation.Normalize(subscription.Settings);
         if (error != null) return BadRequest(new { message = error });
         var result = await sender.SendTestAsync(subscription.Settings.Email, subscription.Settings.Language, token);
@@ -91,7 +92,12 @@ public class AlertSubscriptionsController(AlertSubscriptionStore subscriptions, 
         subscription.LastSentAtUtc,
         subscription.LastError,
         subscription.PassReminders,
-        NextCheckAtUtc = subscription.Enabled && (subscription.Settings.HasAsteroidRules() || subscription.Settings.HasWeatherRules())
+        PushEnabled = subscription.PushRegistration is not null,
+        SmsEnabled = subscription.SmsPhoneNumber is not null && subscription.SmsVerifiedAtUtc.HasValue,
+        SmsPhoneMasked = subscription.SmsPhoneNumber is { Length: >= 4 } number ? "••••" + number[^4..] : null,
+        SmsVerificationPending = subscription.PendingSmsVerification is { Sid: not null } pending && pending.StartedAtUtc > DateTime.UtcNow.AddMinutes(-10) && pending.Attempts < 5,
+        subscription.ChannelHistory,
+        NextCheckAtUtc = subscription.Enabled && subscription.HasDeliveryChannel() && (subscription.Settings.HasAsteroidRules() || subscription.Settings.HasWeatherRules())
             ? AlertSubscriptionStore.NextCheckAt(subscription, DateTime.UtcNow, TimeSpan.FromMinutes(Math.Clamp(configuration.GetValue("Email:CheckIntervalMinutes", 15), 1, 1440))) : (DateTime?)null,
         CheckIntervalMinutes = Math.Clamp(configuration.GetValue("Email:CheckIntervalMinutes", 15), 1, 1440)
     };

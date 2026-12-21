@@ -11,7 +11,8 @@ public class AutomaticAlertProcessor(
     NotificationService notificationService,
     ILogger<AutomaticAlertProcessor> logger,
     SpaceWeather? weather = null,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null,
+    ChannelNotificationService? channels = null)
 {
     public async Task CheckDueAsync(TimeSpan interval, CancellationToken cancellationToken)
     {
@@ -73,16 +74,19 @@ public class AutomaticAlertProcessor(
                 var current = subscriptions.Get(subscription.Id);
                 if (current == null || !current.Enabled || current.UpdatedAtUtc != subscription.UpdatedAtUtc) continue;
 
-                var result = await notificationService.SendDigestAsync(alerts, settings, cancellationToken, () =>
+                bool CanSend()
                 {
                     var latest = subscriptions.Get(subscription.Id);
                     return latest?.Enabled == true && latest.UpdatedAtUtc == subscription.UpdatedAtUtc;
-                });
-                var error = result?.Success == false ? result.Message : sourceFailed
+                }
+                var result = settings.EmailEnabled ? await notificationService.SendDigestAsync(alerts, settings, cancellationToken, CanSend) : null;
+                var remote = channels is null ? null : await channels.SendAsync(subscription, alerts, cancellationToken, CanSend);
+                var error = result?.Success == false ? result.Message : remote?.Retryable == true
+                    ? (settings.Language == "pl" ? "Nie udało się przekazać powiadomienia do jednego z dostawców." : "One notification provider did not accept the alert.") : sourceFailed
                     ? settings.Language == "pl" ? "Brak aktualnych danych z części źródeł. Sprawdzimy ponownie." :
                         "Fresh data was unavailable from one or more sources. The check will retry."
                     : null;
-                subscriptions.CompleteCheck(subscription, startedAtUtc, result?.Success == true, error);
+                subscriptions.CompleteCheck(subscription, startedAtUtc, result?.Success == true || remote?.NewlyAccepted == true, error);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -121,12 +125,19 @@ public class AutomaticAlertProcessor(
                 {
                     var settings = AlertStorage.Copy(subscription.Settings);
                     settings.Language = reminder.Language;
-                    var results = await notificationService.SendEmailAlertsAsync([reminder.CreateAlert(now)],
-                        settings, cancellationToken, CanSend);
-                    var result = results.FirstOrDefault();
-                    if (result is not null)
-                        subscriptions.CompletePass(subscription.Id, reminder.Id, recipient, sourceClock.GetUtcNow().UtcDateTime,
-                            result.Success, result.Success ? null : "Email provider did not accept the reminder.");
+                    var alert = reminder.CreateAlert(now);
+                    var result = settings.EmailEnabled ? (await notificationService.SendEmailAlertsAsync([alert],
+                        settings, cancellationToken, CanSend)).FirstOrDefault() : null;
+                    var remote = channels is null ? null : await channels.SendAsync(subscription, [alert], cancellationToken, CanSend);
+                    if (result is null && remote?.Attempted != true) continue;
+                    var failed = result?.Success == false || remote?.Retryable == true;
+                    var accepted = result?.Success == true || remote?.Accepted == true;
+                    var status = remote?.Unknown == true ? "unknown" : "failed";
+                    var completed = accepted && !failed && remote?.Incomplete != true;
+                    subscriptions.CompletePass(subscription.Id, reminder.Id, recipient, sourceClock.GetUtcNow().UtcDateTime,
+                        completed, failed ? "A notification provider did not accept the reminder. A retry is scheduled before the pass." :
+                        !completed ? "Acceptance by all notification providers was not confirmed." : null,
+                        !failed && !completed ? status : null, accepted);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {

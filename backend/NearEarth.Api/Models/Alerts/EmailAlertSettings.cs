@@ -3,6 +3,7 @@
 public class EmailAlertSettings
 {
     public string Email { get; set; } = "";
+    public bool EmailEnabled { get; set; } = true;
     public string Language { get; set; } = "en";
     public bool EnableVeryClose { get; set; } = true;
     public bool EnableLargeObject { get; set; } = true;

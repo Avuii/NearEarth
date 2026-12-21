@@ -116,6 +116,6 @@ public class AlertsController : ControllerBase
     [HttpGet("history")]
     public IActionResult GetHistory()
     {
-        return Ok(_historyService.GetHistory().Where(alert => alert.RuleType != AlertRuleType.SatellitePass));
+        return Ok(_historyService.GetHistory().Where(alert => alert.RuleType != AlertRuleType.SatellitePass && alert.DeliveryChannel is null));
     }
 }

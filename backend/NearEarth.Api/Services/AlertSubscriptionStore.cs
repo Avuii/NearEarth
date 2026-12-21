@@ -14,6 +14,15 @@ public class AlertSubscription
     public DateTime? LastSentAtUtc { get; set; }
     public string? LastError { get; set; }
     public List<SatellitePassReminder> PassReminders { get; set; } = [];
+    public BrowserPushRegistration? PushRegistration { get; set; }
+    public string? SmsPhoneNumber { get; set; }
+    public DateTime? SmsVerifiedAtUtc { get; set; }
+    public SmsVerification? PendingSmsVerification { get; set; }
+    public DateTime? LastSmsVerificationAtUtc { get; set; }
+    public List<ChannelDelivery> ChannelHistory { get; set; } = [];
+
+    public bool HasDeliveryChannel() => Settings.EmailEnabled || PushRegistration is not null ||
+        (SmsPhoneNumber is not null && SmsVerifiedAtUtc.HasValue);
 }
 
 public class AlertSubscriptionStore
@@ -68,6 +77,7 @@ public class AlertSubscriptionStore
                 subscription.LastError = null;
                 subscription.PassReminders.Clear();
             }
+            if (subscription.Settings.EmailEnabled != settings.EmailEnabled) ResetSchedule(subscription);
             subscription.Settings = AlertStorage.Copy(settings);
             subscription.Settings.StartDate = null;
             subscription.Enabled = enabled;
@@ -93,11 +103,145 @@ public class AlertSubscriptionStore
         }
     }
 
+    public bool SetPush(Guid id, BrowserPushRegistration? registration)
+    {
+        lock (_lock)
+        {
+            var next = AlertStorage.Copy(_subscriptions);
+            var subscription = next.Find(item => item.Id == id);
+            if (subscription is null) return false;
+            if (subscription.PushRegistration == registration) return true;
+            // A browser endpoint belongs to one subscription. Re-registering it transfers the channel.
+            if (registration is not null)
+            {
+                foreach (var other in next.Where(item => item.Id != id && item.PushRegistration?.Endpoint == registration.Endpoint))
+                {
+                    other.PushRegistration = null;
+                    other.UpdatedAtUtc = DateTime.UtcNow;
+                }
+            }
+            subscription.PushRegistration = registration;
+            ResetSchedule(subscription);
+            Commit(next);
+            SignalChange();
+            return true;
+        }
+    }
+
+    public SmsVerification? ReserveSmsVerification(Guid id, string phone, DateTime nowUtc)
+    {
+        lock (_lock)
+        {
+            var next = AlertStorage.Copy(_subscriptions);
+            var subscription = next.Find(item => item.Id == id);
+            if (subscription is null || subscription.LastSmsVerificationAtUtc > nowUtc.AddMinutes(-1) ||
+                next.Any(item => item.PendingSmsVerification?.PhoneNumber == phone && item.PendingSmsVerification.StartedAtUtc > nowUtc.AddMinutes(-1))) return null;
+            var pending = new SmsVerification { PhoneNumber = phone, StartedAtUtc = nowUtc };
+            subscription.PendingSmsVerification = pending;
+            subscription.LastSmsVerificationAtUtc = nowUtc;
+            Commit(next);
+            return AlertStorage.Copy(pending);
+        }
+    }
+
+    public bool SetSmsVerificationSid(Guid id, SmsVerification request, string sid)
+    {
+        lock (_lock)
+        {
+            var next = AlertStorage.Copy(_subscriptions);
+            var pending = next.Find(item => item.Id == id)?.PendingSmsVerification;
+            if (pending is null || pending.StartedAtUtc != request.StartedAtUtc || pending.PhoneNumber != request.PhoneNumber) return false;
+            pending.Sid = sid;
+            Commit(next);
+            return true;
+        }
+    }
+
+    public SmsVerification? TakeSmsVerificationAttempt(Guid id, DateTime nowUtc)
+    {
+        lock (_lock)
+        {
+            var next = AlertStorage.Copy(_subscriptions);
+            var pending = next.Find(item => item.Id == id)?.PendingSmsVerification;
+            if (pending?.Sid is null || pending.Attempts >= 5 || pending.StartedAtUtc <= nowUtc.AddMinutes(-10)) return null;
+            pending.Attempts++;
+            Commit(next);
+            return AlertStorage.Copy(pending);
+        }
+    }
+
+    public bool ConfirmSms(Guid id, SmsVerification request, DateTime nowUtc)
+    {
+        lock (_lock)
+        {
+            var next = AlertStorage.Copy(_subscriptions);
+            var subscription = next.Find(item => item.Id == id);
+            var pending = subscription?.PendingSmsVerification;
+            if (subscription is null || pending?.Sid is null || pending.Sid != request.Sid || pending.PhoneNumber != request.PhoneNumber ||
+                pending.StartedAtUtc <= nowUtc.AddMinutes(-10)) return false;
+            subscription.SmsPhoneNumber = request.PhoneNumber;
+            subscription.SmsVerifiedAtUtc = nowUtc;
+            subscription.PendingSmsVerification = null;
+            ResetSchedule(subscription);
+            Commit(next);
+            SignalChange();
+            return true;
+        }
+    }
+
+    public bool DisableSms(Guid id)
+    {
+        lock (_lock)
+        {
+            var next = AlertStorage.Copy(_subscriptions);
+            var subscription = next.Find(item => item.Id == id);
+            if (subscription is null) return false;
+            subscription.SmsPhoneNumber = null;
+            subscription.SmsVerifiedAtUtc = null;
+            subscription.PendingSmsVerification = null;
+            ResetSchedule(subscription);
+            Commit(next);
+            SignalChange();
+            return true;
+        }
+    }
+
+    public void RecordChannelDelivery(Guid id, string channel, string destination, ChannelSendResult result, int count, DateTime nowUtc)
+    {
+        lock (_lock)
+        {
+            var next = AlertStorage.Copy(_subscriptions);
+            var subscription = next.Find(item => item.Id == id);
+            if (subscription is null) return;
+            subscription.ChannelHistory.Insert(0, new ChannelDelivery(channel, result.Status, nowUtc, count, result.Message));
+            if (subscription.ChannelHistory.Count > 100) subscription.ChannelHistory.RemoveRange(100, subscription.ChannelHistory.Count - 100);
+            if (channel == "push" && result.Status == "expired" && subscription.PushRegistration?.Endpoint == destination)
+                subscription.PushRegistration = null;
+            if (channel == "sms" && result.Status == "opted-out" && subscription.SmsPhoneNumber == destination)
+            {
+                foreach (var item in next.Where(item => item.SmsPhoneNumber == destination))
+                {
+                    item.SmsPhoneNumber = null;
+                    item.SmsVerifiedAtUtc = null;
+                }
+            }
+            Commit(next);
+            SignalChange();
+        }
+    }
+
+    private static void ResetSchedule(AlertSubscription subscription)
+    {
+        subscription.UpdatedAtUtc = DateTime.UtcNow;
+        subscription.LastCheckedAtUtc = null;
+        subscription.LastError = null;
+    }
+
     public List<AlertSubscription> GetDue(DateTime nowUtc, TimeSpan interval)
     {
         lock (_lock)
         {
-            return AlertStorage.Copy(_subscriptions.Where(item => item.Enabled &&
+            return AlertStorage.Copy(_subscriptions.Where(item => item.Enabled && item.HasDeliveryChannel() &&
                 (item.Settings.HasAsteroidRules() || item.Settings.HasWeatherRules()) &&
                 NextCheckAt(item, nowUtc, interval) <= nowUtc).ToList());
         }
@@ -111,12 +255,12 @@ public class AlertSubscriptionStore
         lock (_lock)
         {
             var next = AlertStorage.Copy(_subscriptions);
-            var subscription = next.Find(item => item.Id == subscriptionId && item.Enabled);
+            var subscription = next.Find(item => item.Id == subscriptionId && item.Enabled && item.HasDeliveryChannel());
             if (subscription is null) return null;
             var minute = (request.RiseAtUtc.ToUnixTimeMilliseconds() + 30000) / 60000;
             var id = $"satellite-pass-{request.NoradId}-{minute}";
             var existing = subscription.PassReminders.Find(item => item.Id == id);
-            if (existing is { Status: "pending" or "sent" }) return AlertStorage.Copy(existing);
+            if (existing is { Status: "pending" or "sent" or "partial" }) return AlertStorage.Copy(existing);
             if (subscription.PassReminders.Count(item => item.Status == "pending" && item.RiseAtUtc > nowUtc) >= 20) return null;
 
             subscription.PassReminders.RemoveAll(item => item.Id == id || item.RiseAtUtc < nowUtc.AddDays(-30));
@@ -143,7 +287,7 @@ public class AlertSubscriptionStore
             var next = AlertStorage.Copy(_subscriptions);
             var reminder = next.Find(item => item.Id == subscriptionId)?.PassReminders.Find(item => item.Id == reminderId);
             if (reminder is null || reminder.Status != "pending") return false;
-            reminder.Status = "cancelled";
+            reminder.Status = reminder.SentAtUtc.HasValue ? "partial" : "cancelled";
             Commit(next);
             SignalChange();
             return true;
@@ -154,7 +298,7 @@ public class AlertSubscriptionStore
     {
         lock (_lock)
         {
-            var due = AlertStorage.Copy(_subscriptions.Where(item => item.Enabled && item.PassReminders.Any(reminder =>
+            var due = AlertStorage.Copy(_subscriptions.Where(item => item.Enabled && item.HasDeliveryChannel() && item.PassReminders.Any(reminder =>
                 reminder.Status == "pending" && (reminder.NextAttemptAtUtc <= nowUtc || reminder.RiseAtUtc <= nowUtc))).ToList());
             foreach (var subscription in due)
                 subscription.PassReminders.RemoveAll(reminder => reminder.Status != "pending" ||
@@ -167,14 +311,15 @@ public class AlertSubscriptionStore
     {
         lock (_lock)
         {
-            return _subscriptions.Any(item => item.Id == subscriptionId && item.Enabled &&
+            return _subscriptions.Any(item => item.Id == subscriptionId && item.Enabled && item.HasDeliveryChannel() &&
                 string.Equals(item.Settings.Email, recipient, StringComparison.OrdinalIgnoreCase) &&
                 item.PassReminders.Any(reminder => reminder.Id == reminderId && reminder.Status == "pending" &&
                     reminder.RiseAtUtc > nowUtc));
         }
     }
 
-    public void CompletePass(Guid subscriptionId, string reminderId, string recipient, DateTime nowUtc, bool sent, string? error)
+    public void CompletePass(Guid subscriptionId, string reminderId, string recipient, DateTime nowUtc, bool sent, string? error,
+        string? terminalStatus = null, bool acceptedSoFar = false)
     {
         lock (_lock)
         {
@@ -182,16 +327,25 @@ public class AlertSubscriptionStore
             var subscription = next.Find(item => item.Id == subscriptionId &&
                 string.Equals(item.Settings.Email, recipient, StringComparison.OrdinalIgnoreCase));
             var reminder = subscription?.PassReminders.Find(item => item.Id == reminderId);
-            if (reminder is null || (reminder.Status != "pending" && !(sent && reminder.Status == "cancelled"))) return;
+            if (reminder is null || (reminder.Status != "pending" && !((sent || acceptedSoFar) && reminder.Status is "cancelled" or "partial"))) return;
+            if (sent || acceptedSoFar) reminder.SentAtUtc ??= nowUtc;
             if (sent)
             {
                 reminder.Status = "sent";
-                reminder.SentAtUtc = nowUtc;
                 reminder.LastError = null;
+            }
+            else if (reminder.Status is "cancelled" or "partial")
+            {
+                reminder.Status = "partial";
             }
             else if (reminder.RiseAtUtc <= nowUtc)
             {
-                reminder.Status = "expired";
+                reminder.Status = reminder.SentAtUtc.HasValue ? "partial" : "expired";
+            }
+            else if (terminalStatus is not null)
+            {
+                reminder.Status = reminder.SentAtUtc.HasValue ? "partial" : terminalStatus;
+                reminder.LastError = error;
             }
             else
             {
@@ -210,7 +364,15 @@ public class AlertSubscriptionStore
             var subscription = next.Find(item => item.Id == checkedSubscription.Id);
             if (subscription == null || !string.Equals(subscription.Settings.Email, checkedSubscription.Settings.Email,
                     StringComparison.OrdinalIgnoreCase)) return;
-            if (subscription.UpdatedAtUtc != checkedSubscription.UpdatedAtUtc && !sent) return;
+            if (subscription.UpdatedAtUtc != checkedSubscription.UpdatedAtUtc)
+            {
+                if (sent)
+                {
+                    subscription.LastSentAtUtc = DateTime.UtcNow;
+                    Commit(next);
+                }
+                return;
+            }
             subscription.LastCheckedAtUtc = startedAtUtc;
             if (sent) subscription.LastSentAtUtc = DateTime.UtcNow;
             subscription.LastError = error;
@@ -222,7 +384,7 @@ public class AlertSubscriptionStore
     {
         lock (_lock)
         {
-            var active = _subscriptions.Where(item => item.Enabled).ToList();
+            var active = _subscriptions.Where(item => item.Enabled && item.HasDeliveryChannel()).ToList();
             if (active.Count == 0) return Timeout.InfiniteTimeSpan;
             var next = active.Where(item => item.Settings.HasAsteroidRules() || item.Settings.HasWeatherRules())
                 .Select(item => NextCheckAt(item, nowUtc, interval)).DefaultIfEmpty(DateTime.MaxValue).Min();

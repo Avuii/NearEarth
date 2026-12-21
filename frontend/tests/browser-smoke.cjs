@@ -49,11 +49,26 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     let asteroidPreviewRequests = 0;
     let mockSubscription;
     let scheduledEmailPass;
+    let remoteTests = [];
+    const applicationKey = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 7)]).toString("base64url");
     page.on("pageerror", error => errors.push(error.message));
     await page.clock.setFixedTime(clock);
     await page.addInitScript(() => {
       localStorage.setItem("nearearth-watchlist", '["2000433"]');
       localStorage.setItem("nearearth-last-sync", "2026-11-29T19:00:00Z");
+      let browserPush = null;
+      if ("PushManager" in window) {
+        Object.defineProperty(PushManager.prototype, "getSubscription", { configurable: true, value: async () => browserPush });
+        Object.defineProperty(PushManager.prototype, "subscribe", { configurable: true, value: async options => {
+          browserPush = {
+            options: { applicationServerKey: options.applicationServerKey.buffer },
+            toJSON: () => ({ endpoint: "https://fcm.googleapis.com/fcm/send/mock", keys: { p256dh: "mock-key", auth: "mock-auth" } }),
+            unsubscribe: async () => { browserPush = null; return true; },
+          };
+          return browserPush;
+        } });
+      }
+      if ("Notification" in window) Object.defineProperty(Notification, "requestPermission", { configurable: true, value: async () => "granted" });
     });
     await page.route("**/api/**", route => {
       const url = new URL(route.request().url());
@@ -102,14 +117,46 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
         return route.fulfill({ json: { ...snapshot, items: empty ? [] : [iss], total: empty ? 0 : 1,
           page: 1, size: 25, distribution: { LEO: 1 }, inclination: { "40–60": 1 }, altitude: { "<500": 1 } } });
       }
-      if (url.pathname === "/api/alerts/subscriptions" && route.request().method() === "POST") {
+      if (url.pathname === "/api/alerts/channels/capabilities") return route.fulfill({ json: { pushPublicKey: applicationKey, smsConfigured: true } });
+      if ((url.pathname === "/api/alerts/subscriptions" && route.request().method() === "POST") ||
+          (url.pathname === "/api/alerts/subscriptions/test-email-subscription" && route.request().method() === "PUT")) {
         const settings = route.request().postDataJSON();
         submittedKp = settings.minimumKp;
         submittedScale = settings.minimumRadioBlackout;
         submittedSpeed = settings.alertMinimumVelocityKmS;
         submittedDays = settings.alertUpcomingWithinDays;
-        mockSubscription = { id: "test-email-subscription", settings, enabled: true, checkIntervalMinutes: 15, passReminders: [] };
+        mockSubscription = { id: "test-email-subscription", passReminders: [], ...mockSubscription, settings, enabled: url.searchParams.get("enabled") !== "false", checkIntervalMinutes: 15 };
         return route.fulfill({ json: mockSubscription });
+      }
+      if (url.pathname === "/api/alerts/subscriptions/test-email-subscription/channels/push") {
+        if (route.request().method() === "PUT") {
+          assert.equal(route.request().postDataJSON().applicationServerKey, applicationKey);
+          mockSubscription.pushEnabled = true;
+        } else mockSubscription.pushEnabled = false;
+        return route.fulfill({ status: 204 });
+      }
+      if (url.pathname === "/api/alerts/subscriptions/test-email-subscription/channels/sms/verify") {
+        assert.deepEqual(route.request().postDataJSON(), { phoneNumber: "+15551234567", consent: true });
+        mockSubscription.smsVerificationPending = true;
+        return route.fulfill({ json: { status: "pending" } });
+      }
+      if (url.pathname === "/api/alerts/subscriptions/test-email-subscription/channels/sms/confirm") {
+        assert.equal(route.request().postDataJSON().code, "123456");
+        mockSubscription.smsVerificationPending = false;
+        mockSubscription.smsEnabled = true;
+        mockSubscription.smsPhoneMasked = "••••4567";
+        return route.fulfill({ status: 204 });
+      }
+      if (url.pathname === "/api/alerts/subscriptions/test-email-subscription/channels/sms" && route.request().method() === "DELETE") {
+        mockSubscription.smsEnabled = false;
+        mockSubscription.smsPhoneMasked = null;
+        return route.fulfill({ status: 204 });
+      }
+      if (/\/channels\/(push|sms)\/test$/.test(url.pathname)) {
+        const channel = url.pathname.includes("/push/") ? "push" : "sms";
+        remoteTests.push(channel);
+        mockSubscription.channelHistory = [{ channel, status: "accepted", atUtc: clock.toISOString(), alertCount: 0, message: "Accepted by provider" }, ...(mockSubscription.channelHistory ?? [])];
+        return route.fulfill({ json: { status: "accepted", message: "Accepted by provider" } });
       }
       if (url.pathname === "/api/alerts/subscriptions/test-email-subscription" && route.request().method() === "GET") return route.fulfill({ json: mockSubscription });
       if (url.pathname === "/api/alerts/subscriptions/test-email-subscription/history") return route.fulfill({ json: [] });
@@ -277,15 +324,37 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     assert.equal(await page.getByRole("spinbutton", { name: "Minimum estimated Kp" }).inputValue(), "5");
     await page.getByRole("button", { name: "Cancel", exact: true }).first().waitFor();
 
-    await page.getByLabel("Kp threshold for scheduled email").fill("6.33");
+    await page.getByLabel("Kp threshold for scheduled notifications").fill("6.33");
     await page.getByLabel("Radio blackouts (R)").selectOption("3");
     await page.getByLabel("Alert minimum speed (km/s)").fill("15");
     await page.getByLabel("Alert for approach within days").fill("3");
-    await page.getByRole("button", { name: "Save email rules" }).click();
+    await page.getByRole("button", { name: "Save alert rules" }).click();
     await page.goto(origin + "/#/alerts/subscriptions");
+    await page.getByRole("button", { name: "Enable Web Push" }).click();
+    await page.getByRole("button", { name: "Test Web Push" }).waitFor();
+    assert.equal(mockSubscription.settings.emailEnabled, false);
+    assert.equal(mockSubscription.settings.email, "");
+    assert.equal(mockSubscription.pushEnabled, true);
+    await page.getByRole("button", { name: "Test Web Push" }).click();
+    await page.getByRole("heading", { name: "Web Push and SMS history" }).waitFor();
+    await page.getByRole("button", { name: "Disable Web Push" }).click();
+    await page.getByRole("button", { name: "Enable Web Push" }).waitFor();
+    await page.getByLabel("Phone number (international format)").fill("+15551234567");
+    await page.getByRole("checkbox", { name: /I agree to receive NearEarth alerts/ }).check();
+    await page.getByRole("button", { name: "Send verification code" }).click();
+    await page.getByLabel("Verification code").fill("123456");
+    await page.getByRole("button", { name: "Verify phone and enable SMS" }).click();
+    await page.getByText("••••4567", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Test SMS" }).click();
+    await page.getByRole("button", { name: "Disable SMS" }).click();
+    await page.getByRole("button", { name: "Send verification code" }).waitFor();
+    assert.deepEqual(remoteTests, ["push", "sms"]);
+    await page.getByRole("button", { name: "Email channel" }).click();
     await page.getByLabel("Recipient email address").fill("viewer@example.org");
-    await page.getByRole("button", { name: "Save and enable automatic alerts" }).click();
     await page.getByRole("button", { name: "Save rule changes" }).waitFor();
+    await page.getByRole("button", { name: "Save rule changes" }).click();
+    await page.getByText(/Saved recipient: viewer@example.org/).waitFor();
+    assert.equal(mockSubscription.settings.emailEnabled, true);
     assert.equal(submittedKp, 6.33);
     assert.equal(submittedScale, 3);
     assert.equal(submittedSpeed, 15);
@@ -297,7 +366,7 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     await page.getByRole("button", { name: "Email scheduled" }).waitFor();
     assert.equal(scheduledEmailPass.noradId, 25544);
     await page.getByRole("link", { name: "Manage subscriptions" }).click();
-    await page.getByRole("button", { name: "Cancel email reminder" }).click();
+    await page.getByRole("button", { name: "Cancel server reminder" }).click();
     await page.getByText("Cancelled", { exact: true }).first().waitFor();
     assert.equal(scheduledEmailPass.status, "cancelled");
 

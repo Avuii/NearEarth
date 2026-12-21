@@ -16,6 +16,9 @@ public class NeoAlert
     public string Severity { get; set; } = "";
     public DateTimeOffset? ObservedAtUtc { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+    public string? DeliveryChannel { get; set; }
+    public string? DeliveryStatus { get; set; }
+    public string? ChannelDeliveryKey { get; set; }
     public bool IsWeatherAlert() => RuleType is AlertRuleType.PlanetaryKp or AlertRuleType.NoaaScale;
     public bool IsStandaloneAlert() => IsWeatherAlert() || RuleType == AlertRuleType.SatellitePass;
 }

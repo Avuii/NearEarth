@@ -32,6 +32,7 @@ import { Input } from "./ui/input";
 import { NotificationFeed, checkAsteroidMonitoring, usePreferences } from "../features/monitoring-alerts";
 import { Link } from "react-router-dom";
 import { defaultAlertPreferences as defaultPreferences, readAlertPreferences, asteroidRuleStorageKey } from "../features/asteroid-monitoring";
+import { RemoteChannelHistory, RemoteNotificationChannels } from "../features/remote-notification-channels";
 
 interface AlertsPageProps {
   lang: Language;
@@ -96,7 +97,7 @@ const copy = {
     errorGeneric: "Could not send email alerts.",
     enabled: "Enabled",
     disabled: "Disabled",
-    automaticTitle: "Automatic email alerts",
+    automaticTitle: "Server monitoring schedule",
     automaticHint: "Receive one digest with matching flybys and space weather observations at the scheduled time. The server skips empty digests.",
     enableAutomatic: "Save and enable automatic alerts",
     updateAutomatic: "Save rule changes",
@@ -116,7 +117,7 @@ const copy = {
     days: "Days to look ahead",
     invalidFilters: "Enter a delivery time, positive thresholds, and a forecast range of 1–30 days.",
     lastAutomaticCheck: "Last check",
-    lastAutomaticSend: "Last email sent",
+    lastAutomaticSend: "Last accepted notification",
     pendingCheck: "Waiting for the first check",
     noAutomaticSend: "No email sent yet",
     validationRules: "Enable at least one alert rule.",
@@ -162,7 +163,7 @@ const copy = {
     errorGeneric: "Nie udało się wysłać alertów e-mail.",
     enabled: "Włączone",
     disabled: "Wyłączone",
-    automaticTitle: "Automatyczne alerty e-mail",
+    automaticTitle: "Harmonogram monitoringu serwerowego",
     automaticHint: "Otrzymasz jeden zbiorczy e-mail o ustalonej porze z pasującymi przelotami i obserwacjami pogody kosmicznej. Serwer pomija puste zestawienia.",
     enableAutomatic: "Zapisz i włącz automatyczne alerty",
     updateAutomatic: "Zapisz zmiany reguł",
@@ -182,7 +183,7 @@ const copy = {
     days: "Liczba dni do przodu",
     invalidFilters: "Podaj godzinę wysyłki, dodatnie progi i zakres od 1 do 30 dni.",
     lastAutomaticCheck: "Ostatnie sprawdzenie",
-    lastAutomaticSend: "Ostatni wysłany e-mail",
+    lastAutomaticSend: "Ostatnie zaakceptowane powiadomienie",
     pendingCheck: "Oczekuje na pierwsze sprawdzenie",
     noAutomaticSend: "Jeszcze nie wysłano maila",
     validationRules: "Włącz przynajmniej jedną regułę alertu.",
@@ -213,6 +214,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
   const [email, setEmail] = useState(() => {
     return localStorage.getItem("nearearth-alert-email") ?? "";
   });
+  const [emailEnabled, setEmailEnabled] = useState(() => localStorage.getItem("nearearth-alert-email-enabled") !== "false");
   const [alertLanguage, setAlertLanguage] = useState<AlertLanguage>(() => {
     const saved = localStorage.getItem("nearearth-alert-language");
 
@@ -263,7 +265,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
 
   function getEmailSettings(): EmailAlertSettings {
     return {
-      email: email.trim(), language: alertLanguage, enableVeryClose, enableLargeObject,
+      email: email.trim(), emailEnabled, language: alertLanguage, enableVeryClose, enableLargeObject,
       enablePotentiallyHazardous, veryCloseMaxLd, largeMinDiameterMeters, maxEmailsPerCheck,
       ...preferences,
       deliveryTime: `${preferences.deliveryTime}:00`,
@@ -279,8 +281,8 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
     };
   }
 
-  function validateForm(requireMonitoringRules = true) {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+  function validateForm(requireMonitoringRules = true, requireEmail = true) {
+    if ((requireEmail || email.trim()) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setFormError(c.validationEmail);
       return false;
     }
@@ -309,7 +311,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
   }
 
   async function handleSaveSubscription(activate = true) {
-    if (!validateForm(false)) return;
+    if (!validateForm(false, emailEnabled)) return;
     try {
       subscriptionRevision.current++;
       setIsSavingSubscription(true);
@@ -324,6 +326,30 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
     } finally {
       setIsSavingSubscription(false);
     }
+  }
+
+  async function ensureRemoteSubscription(): Promise<AlertSubscription> {
+    if (subscription) return subscription;
+    if (subscriptionId) {
+      const saved = await getAlertSubscription(subscriptionId);
+      if (saved) { setSubscription(saved); return saved; }
+    }
+    // Connecting a new channel must not implicitly enable email delivery.
+    const settings = { ...getEmailSettings(), email: "", emailEnabled: false };
+    const saved = await saveAlertSubscription(settings, undefined, true);
+    subscriptionRevision.current++;
+    setEmailEnabled(false);
+    localStorage.setItem("nearearth-alert-subscription", saved.id);
+    setSubscriptionId(saved.id);
+    setSubscription(saved);
+    return saved;
+  }
+
+  async function refreshRemoteSubscription(id: string) {
+    subscriptionRevision.current++;
+    const saved = await getAlertSubscription(id);
+    if (!saved) throw new Error("Subscription unavailable");
+    setSubscription(saved);
   }
 
   async function handleDisableSubscription() {
@@ -363,6 +389,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
         } else if (initializeForm) {
           const settings = saved.settings;
           setEmail(settings.email);
+          setEmailEnabled(settings.emailEnabled !== false);
           setAlertLanguage(settings.language);
           setEnableVeryClose(settings.enableVeryClose);
           setEnableLargeObject(settings.enableLargeObject);
@@ -439,6 +466,8 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
     localStorage.setItem("nearearth-alert-email", email);
   }, [email]);
 
+  useEffect(() => { localStorage.setItem("nearearth-alert-email-enabled", String(emailEnabled)); }, [emailEnabled]);
+
   useEffect(() => {
     localStorage.setItem("nearearth-alert-language", alertLanguage);
   }, [alertLanguage]);
@@ -487,7 +516,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
     subscriptionRevision.current++;
     try {
       await cancelSatellitePass(subscriptionId, reminderId);
-      setSubscription(current => current ? { ...current, passReminders: current.passReminders?.map(item => item.id === reminderId ? { ...item, status: "cancelled" } : item) } : current);
+      setSubscription(current => current ? { ...current, passReminders: current.passReminders?.map(item => item.id === reminderId ? { ...item, status: item.sentAtUtc ? "partial" : "cancelled" } : item) } : current);
     } catch { setTestResult(lang === "pl" ? "Nie udało się anulować przypomnienia." : "Could not cancel the reminder."); }
     finally { setPassCancelBusy(null); }
   }
@@ -550,7 +579,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
             <div>
               <h3 className="flex items-center gap-2 text-lg font-semibold text-foreground">
                 <Mail className="h-5 w-5 text-primary" />
-                {section==="rules"?(lang==="pl"?"Reguły asteroid i powiadomień e-mail":"Asteroid and email monitoring rules"):c.emailTitle}
+                {section==="rules"?(lang==="pl"?"Reguły asteroid i pogody kosmicznej":"Asteroid and space weather rules"):(lang==="pl"?"Kanały i subskrypcje":"Notification channels and subscriptions")}
               </h3>
 
               <p className="mt-1 text-sm text-muted-foreground">
@@ -558,14 +587,16 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
               </p>
             </div>
 
-            <Badge variant="success">
+            <Badge variant="outline">
               <CheckCircle2 className="h-3.5 w-3.5" />
-              Email
+              NearEarth
             </Badge>
           </div>
 
           <div className="space-y-5">
             {section==="subscriptions"&&<><div className="grid gap-3 sm:grid-cols-2"><Card className="solar-panel"><h3>{lang==="pl"?"W aplikacji":"In app"}</h3><p className="text-xs">{lang==="pl"?"Monitoring podczas otwartej aplikacji":"Monitoring while the app is open"}</p><Link className="text-cyan-300" to="/alerts/rules">{lang==="pl"?"Konfiguruj":"Configure"}</Link></Card><Card className="solar-panel"><h3>{lang==="pl"?"Systemowe":"Desktop notifications"}</h3><p className="text-xs">{lang==="pl"?"Powiadomienia z otwartej karty w tle":"Notifications from an open background tab"}</p><Link className="text-cyan-300" to="/alerts/rules">{lang==="pl"?"Konfiguruj":"Configure"}</Link></Card></div><div>
+              <RemoteNotificationChannels lang={lang} subscription={subscription} ensureSubscription={ensureRemoteSubscription} refreshSubscription={refreshRemoteSubscription} disabled={isSavingSubscription}/>
+              <div className="mt-4 mb-3"><RuleToggle label={lang === "pl" ? "Kanał e-mail" : "Email channel"} checked={emailEnabled} onChange={setEmailEnabled}/></div>
               <label htmlFor="alert-recipient" className="mb-2 block text-sm font-medium text-foreground">
                 {c.emailAddress}
               </label>
@@ -574,6 +605,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
                 id="alert-recipient"
                 type="email"
                 value={email}
+                disabled={!emailEnabled}
                 onChange={(event) => setEmail(event.target.value)}
                 placeholder="name@example.com"
               />
@@ -705,7 +737,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
 
             <div className="space-y-3 rounded-xl border border-cyan-300/20 bg-cyan-300/5 p-4">
               <label className="block max-w-xs space-y-1 text-sm text-muted-foreground">
-                <span>{lang === "pl" ? "Próg Kp w e-mailach automatycznych" : "Kp threshold for scheduled email"}</span>
+                <span>{lang === "pl" ? "Próg Kp dla powiadomień serwerowych" : "Kp threshold for scheduled notifications"}</span>
                 <Input type="number" min={1} max={9} step="any" value={preferences.minimumKp}
                   placeholder={lang === "pl" ? "Wyłączony" : "Off"}
                   onChange={event => updatePreference("minimumKp", event.target.value)} />
@@ -724,17 +756,17 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
                 </label>)}
               </div>
               <p className="text-xs text-muted-foreground">{lang === "pl"
-                ? "Reguły R/S/G sprawdzają obserwacje NOAA, maksymalnie jeden e-mail na poziom skali dziennie."
-                : "R/S/G rules use NOAA observations, with at most one email per scale level per UTC day."}</p>
+                ? "Reguły R/S/G sprawdzają obserwacje NOAA, z deduplikacją poziomu skali dla każdego kanału."
+                : "R/S/G rules use NOAA observations, with scale-level deduplication per channel."}</p>
               </div>
-              <div className="flex flex-wrap gap-2"><Button onClick={()=>void checkMatches()} disabled={previewBusy}>{lang==="pl"?"Sprawdź dopasowania":"Check matches"}</Button><Button variant="outline" onClick={()=>{void checkAsteroidMonitoring(true);if(subscriptionId&&email)void handleSaveSubscription(subscription?.enabled??false);else setTestResult(lang==="pl"?"Reguły zapisano lokalnie.":"Rules saved locally.");}}>{lang==="pl"?"Zapisz reguły e-mail":"Save email rules"}</Button></div>{previewError&&<p role="alert">{lang==="pl"?"Nie udało się sprawdzić reguł.":"Could not preview rules."}</p>}{preview&&<Card className="solar-panel"><h3>{lang==="pl"?"Dopasowania":"Matches"} · {Object.values(preview.sources).some(status=>status!=="available") ? "—" : preview.alerts.length}</h3>{Object.entries(preview.sources).map(([name,status])=><p className="text-xs text-muted-foreground" key={name}>{name} · {status}</p>)}{preview.alerts.slice(0,30).map(alert=><HistoryItem key={alert.alertId} alert={alert} lang={lang} isPreview/>)}</Card>}<p className="text-xs text-muted-foreground">{lang==="pl"?"Obserwowane asteroidy: wpisz ich ID w filtrze. Przeloty satelitów: ustaw przypomnienia w planerze. Automatyczne reguły CME i SEP pozostają niedostępne.":"Watched asteroids: enter their IDs in the filter. Satellite passes: schedule reminders in the planner. Automatic CME and SEP rules are unavailable."}</p></>}
+              <div className="flex flex-wrap gap-2"><Button onClick={()=>void checkMatches()} disabled={previewBusy}>{lang==="pl"?"Sprawdź dopasowania":"Check matches"}</Button><Button variant="outline" onClick={()=>{void checkAsteroidMonitoring(true);if(subscriptionId)void handleSaveSubscription(subscription?.enabled??false);else setTestResult(lang==="pl"?"Reguły zapisano lokalnie.":"Rules saved locally.");}}>{lang==="pl"?"Zapisz reguły":"Save alert rules"}</Button></div>{previewError&&<p role="alert">{lang==="pl"?"Nie udało się sprawdzić reguł.":"Could not preview rules."}</p>}{preview&&<Card className="solar-panel"><h3>{lang==="pl"?"Dopasowania":"Matches"} · {Object.values(preview.sources).some(status=>status!=="available") ? "—" : preview.alerts.length}</h3>{Object.entries(preview.sources).map(([name,status])=><p className="text-xs text-muted-foreground" key={name}>{name} · {status}</p>)}{preview.alerts.slice(0,30).map(alert=><HistoryItem key={alert.alertId} alert={alert} lang={lang} isPreview/>)}</Card>}<p className="text-xs text-muted-foreground">{lang==="pl"?"Obserwowane asteroidy: wpisz ich ID w filtrze. Przeloty satelitów: ustaw przypomnienia w planerze. Automatyczne reguły CME i SEP pozostają niedostępne.":"Watched asteroids: enter their IDs in the filter. Satellite passes: schedule reminders in the planner. Automatic CME and SEP rules are unavailable."}</p></>}
               {section==="subscriptions"&&<div className="solar-panel"><div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-medium text-foreground">{c.automaticTitle}</p>
                 <Badge variant={subscription?.enabled ? "success" : "outline"}>
                   {subscription?.enabled ? c.automaticEnabled : c.automaticDisabled}
                 </Badge>
               </div>
-              <p className="text-sm leading-relaxed text-muted-foreground">{c.automaticHint}</p>
+              <p className="text-sm leading-relaxed text-muted-foreground">{lang === "pl" ? "Wspólny harmonogram reguł dla włączonych kanałów. Przypomnienia o satelitach są wysyłane niezależnie od pory zestawienia." : "Shared rule schedule for enabled channels. Satellite reminders are sent independently of digest timing."}</p>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="min-w-0 space-y-1 text-sm text-muted-foreground">
                   <span>{c.frequency}</span>
@@ -761,7 +793,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
               </div>
               {subscription && (
                 <div className="space-y-1 break-all text-xs text-muted-foreground" role="status">
-                  <p>{c.activeRecipient}: {subscription.settings.email}</p>
+                  {subscription.settings.emailEnabled !== false && <p>{c.activeRecipient}: {subscription.settings.email}</p>}
                   <p>{subscription.settings.frequency === "weekly" ? c.weekly : c.daily} · {subscription.settings.deliveryTime?.slice(0, 5) ?? "09:00"} · {subscription.settings.timeZoneId ?? "Europe/Warsaw"}</p>
                   <p>{c.lastAutomaticCheck}: {subscription.lastCheckedAtUtc
                     ? new Date(subscription.lastCheckedAtUtc).toLocaleString(lang === "pl" ? "pl-PL" : "en-US") : c.pendingCheck}</p>
@@ -778,26 +810,26 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
               </Button>
               <Button variant="outline" onClick={()=>void handleSaveSubscription(subscription?.enabled??false)} disabled={isSavingSubscription}>{lang==="pl"?"Zapisz ustawienia":"Save settings"}</Button>
               {subscription?.nextCheckAtUtc&&<p className="text-xs text-muted-foreground">{lang==="pl"?"Następne sprawdzenie":"Next check"} · {new Date(subscription.nextCheckAtUtc).toLocaleString(lang)}</p>}
-              {subscriptionId&&<Button variant="outline" onClick={async()=>{setTestResult("");try{const result=await sendTestAlert(subscriptionId);setTestResult(result.success?(lang==="pl"?"Przekazano wiadomość do usługi pocztowej.":"Accepted by mail service."):result.message);}catch(error){setTestResult(String(error));}}}>{lang==="pl"?"Wyślij test do zapisanego odbiorcy":"Send test to saved recipient"}</Button>}
+              {subscriptionId&&subscription?.settings.emailEnabled!==false&&Boolean(subscription?.settings.email)&&<Button variant="outline" onClick={async()=>{setTestResult("");try{const result=await sendTestAlert(subscriptionId);setTestResult(result.success?(lang==="pl"?"Przekazano wiadomość do usługi pocztowej.":"Accepted by mail service."):result.message);}catch(error){setTestResult(String(error));}}}>{lang==="pl"?"Wyślij test do zapisanego odbiorcy":"Send test to saved recipient"}</Button>}
               <details><summary className="cursor-pointer">{lang==="pl"?"Podgląd wiadomości":"Email preview"}</summary><p className="text-sm text-muted-foreground">{lang==="pl"?"NearEarth — zbiorcze powiadomienia z dopasowanymi regułami i źródłami.":"NearEarth — monitoring digest with matched rules and sources."}</p><Link className="text-cyan-300" to="/alerts/rules">{lang==="pl"?"Zobacz reguły i dopasowania":"See rules and matches"}</Link></details>
               {subscription?.enabled && (
                 <Button variant="outline" className="w-full" onClick={handleDisableSubscription} disabled={isSavingSubscription || isChecking}>
-                  {c.disableAutomatic}
+                  {lang === "pl" ? "Wstrzymaj monitoring serwerowy" : "Pause server monitoring"}
                 </Button>
               )}
             </div>}
 
             {section === "subscriptions" && <Card className="solar-panel">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-semibold">{lang === "pl" ? "Zaplanowane przypomnienia e-mail" : "Scheduled email reminders"}</h3>
+                <h3 className="font-semibold">{lang === "pl" ? "Zaplanowane przypomnienia serwerowe" : "Scheduled server reminders"}</h3>
                 <Link to="/satellites/passes" className="lab-view-button">{lang === "pl" ? "Planer przelotów" : "Pass planner"}</Link>
               </div>
               {!subscription?.enabled && <p className="text-xs text-muted-foreground">{lang === "pl" ? "Włącz subskrypcję, aby serwer mógł wysyłać przypomnienia." : "Enable the subscription to allow server reminder delivery."}</p>}
               {!subscription?.passReminders?.length ? <p className="solar-empty">{lang === "pl" ? "Nie zaplanowano przypomnień o przelotach." : "No pass reminders scheduled."}</p> :
                 [...subscription.passReminders].sort((a, b) => b.riseAtUtc.localeCompare(a.riseAtUtc)).map(item => {
                   const status = item.status === "pending" && Date.parse(item.riseAtUtc) <= Date.now() ? "expired" : item.status;
-                  const labels = lang === "pl" ? { pending: "Oczekuje", sent: "Zaakceptowano przez pocztę", expired: "Wygasło", cancelled: "Anulowano" } :
-                    { pending: "Pending", sent: "Accepted by mail service", expired: "Expired", cancelled: "Cancelled" };
+                  const labels = lang === "pl" ? { pending: "Oczekuje", sent: "Zaakceptowano przez dostawcę", partial: "Częściowo zaakceptowano", expired: "Wygasło", cancelled: "Anulowano", failed: "Niepowodzenie", unknown: "Niepotwierdzone" } :
+                    { pending: "Pending", sent: "Accepted by provider", partial: "Partially accepted", expired: "Expired", cancelled: "Cancelled", failed: "Failed", unknown: "Unconfirmed" };
                   return <article className="notification-row" key={item.id}>
                     <div className="min-w-0 flex-1 space-y-1">
                       <p className="font-semibold break-words">{item.name} · NORAD {item.noradId}</p>
@@ -806,7 +838,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
                       {item.lastError && status === "pending" && <p className="text-xs text-amber-300">{lang === "pl" ? "Ostatnia próba nieudana, serwer ponowi wysyłkę." : "Last attempt failed; the server will retry."}</p>}
                     </div>
                     <Badge variant={status === "sent" ? "success" : "outline"}>{labels[status]}</Badge>
-                    {status === "pending" && <Button size="sm" variant="outline" disabled={passCancelBusy !== null} onClick={() => void cancelPass(item.id)}>{lang === "pl" ? "Anuluj e-mail" : "Cancel email reminder"}</Button>}
+                    {status === "pending" && <Button size="sm" variant="outline" disabled={passCancelBusy !== null} onClick={() => void cancelPass(item.id)}>{lang === "pl" ? "Anuluj przypomnienie" : "Cancel server reminder"}</Button>}
                   </article>;
                 })}
             </Card>}
@@ -824,7 +856,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
               <Button
                 className="h-auto min-h-10 w-full py-2"
                 onClick={handleSendAlerts}
-                disabled={isChecking || isSavingSubscription || (!enableVeryClose && !enableLargeObject && !enablePotentiallyHazardous &&
+                disabled={!emailEnabled || isChecking || isSavingSubscription || (!enableVeryClose && !enableLargeObject && !enablePotentiallyHazardous &&
                   !preferences.alertMinimumVelocityKmS && !preferences.alertUpcomingWithinDays)}
               >
                 {isChecking ? (
@@ -871,7 +903,7 @@ export function AlertsPage({ lang, section = "" }: AlertsPageProps) {
         </Card>
       </section>}
 
-      {section === "history" && <section><NotificationFeed lang={lang}/>
+      {section === "history" && <section className="space-y-4"><NotificationFeed lang={lang}/>{subscription && <RemoteChannelHistory lang={lang} items={subscription.channelHistory ?? []}/>}
         <Card className="border-white/10 bg-black/70 p-6 backdrop-blur-xl">
           <div className="mb-5 flex items-center justify-between gap-4">
             <div>
@@ -1028,7 +1060,7 @@ function HistoryItem({ alert, lang, isPreview = false }: { alert: NeoAlert; lang
         </Badge>
       </div>
 
-      <p className="text-sm text-muted-foreground">{reason}</p><p className="text-xs text-muted-foreground">{isPreview ? (lang === "pl" ? "Podgląd dopasowania" : "Match preview") : (lang === "pl" ? "Kanał e-mail · zaakceptowano przez usługę pocztową" : "Email · accepted by mail service")} · {formatDate(alert.createdAtUtc)}</p>
+      <p className="text-sm text-muted-foreground">{reason}</p><p className="text-xs text-muted-foreground">{isPreview ? (lang === "pl" ? "Podgląd dopasowania" : "Match preview") : (alert.ruleType === 8 ? (lang === "pl" ? "Przypomnienie serwerowe · zaakceptowano przez dostawcę" : "Server reminder · accepted by provider") : (lang === "pl" ? "Kanał e-mail · zaakceptowano przez usługę pocztową" : "Email · accepted by mail service"))} · {formatDate(alert.createdAtUtc)}</p>
 
       {alert.observedAtUtc ? <time className="mt-3 block text-xs text-muted-foreground" dateTime={alert.observedAtUtc}>
         {alert.ruleType === 8 && (lang === "pl" ? "Prognozowany początek · " : "Predicted rise · ")}{new Date(alert.observedAtUtc).toISOString().slice(0, 16).replace("T", " ")} UTC

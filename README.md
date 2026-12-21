@@ -384,6 +384,28 @@ In operating-system environment variables, replace configuration colons with dou
 | `Email:Smtp:Host` and `Email:Smtp:Port` | SMTP server and STARTTLS port, defaulting to `smtp.gmail.com` and `587` |
 | `Email:Smtp:Username` and `Email:Smtp:Password` | SMTP sender address and credential, such as a Gmail app password |
 | `Email:CheckIntervalMinutes` | Delay before retrying a failed automatic check, defaulting to 15 minutes |
+
+### Web Push and SMS
+
+Open **Alerts → Subscriptions** to enable Web Push or SMS independently of email. The channels share the saved asteroid and space weather rules, schedule, and satellite pass reminders. Pausing server monitoring pauses automatic delivery through all channels. The backend must remain running for automatic delivery.
+
+Web Push requires a supported browser on HTTPS or localhost. NearEarth generates a persistent VAPID key pair in `App_Data/web-push-vapid.json` on first use, or uses a configured pair. Keep that file and the database volume private when deploying or backing up the application. The service worker displays incoming messages and opens the notification center when clicked. Browser and operating-system background notification policies still apply.
+
+Twilio SMS requires an account with Programmable Messaging, an SMS-capable sender or Messaging Service, and a Verify Service. Enter an international phone number, consent to alerts, and verify the code before enabling delivery. SMS may incur provider charges. The subscription controls include cancellation, verification and explicit test actions. Provider acceptance and unconfirmed delivery are shown separately in history. If a browser endpoint expires or Twilio reports an opt-out, NearEarth disables that channel.
+
+Set these server-only configuration values using .NET user secrets or `.env.docker` (see `.env.docker.example`).
+
+| Setting | Purpose |
+| --- | --- |
+| `WebPush:Enabled` | Enable Web Push (default `true`) |
+| `WebPush:Subject` | Contact HTTPS URL or `mailto:` address for VAPID |
+| `WebPush:PublicKey` / `WebPush:PrivateKey` | Optional existing VAPID key pair |
+| `Twilio:AccountSid` | Twilio account SID |
+| `Twilio:ApiKeySid` / `Twilio:ApiKeySecret` | API key credentials, or use `Twilio:AuthToken` for local setup |
+| `Twilio:MessagingServiceSid` | Messaging Service SID, or set `Twilio:From` to an SMS-capable number |
+| `Twilio:VerifyServiceSid` | Twilio Verify Service SID for phone verification |
+
+Provider setup: [Twilio Verify](https://www.twilio.com/docs/verify/api), [Twilio Messaging](https://www.twilio.com/docs/messaging/api/message-resource), [Web Push subscription requirements](https://developer.mozilla.org/en-US/docs/Web/API/PushManager/subscribe).
 >>>>>>> Stashed changes
 
 | Method | Endpoint | Purpose |

@@ -42,9 +42,19 @@ public class NotificationHistoryService
         }
     }
 
+    public string? GetChannelStatus(string key)
+    {
+        lock (_lock)
+        {
+            return _history.LastOrDefault(alert => alert.ChannelDeliveryKey == key)?.DeliveryStatus;
+        }
+    }
+
     public void MarkAsSent(string key, NeoAlert alert) => MarkAsSent([(key, alert)]);
 
-    public void MarkAsSent(IEnumerable<(string Key, NeoAlert Alert)> deliveries)
+    public void MarkAsSent(IEnumerable<(string Key, NeoAlert Alert)> deliveries) => RecordDeliveryOutcomes(deliveries);
+
+    public void RecordDeliveryOutcomes(IEnumerable<(string Key, NeoAlert Alert)> deliveries)
     {
         lock (_lock)
         {
@@ -76,7 +86,7 @@ public class NotificationHistoryService
         var recipient = email.Trim().ToLowerInvariant();
         lock (_lock)
         {
-            return _history.Where(alert => alert.RuleType != AlertRuleType.SatellitePass &&
+            return _history.Where(alert => alert.RuleType != AlertRuleType.SatellitePass && alert.DeliveryChannel is null &&
                     (_sentKeys.Contains($"{recipient}_{alert.AlertId}") ||
                     (!alert.IsStandaloneAlert() && _sentKeys.Contains($"{recipient}_approach_{alert.ObjectId}_{alert.CloseApproachDate}"))))
                 .OrderByDescending(alert => alert.CreatedAtUtc).DistinctBy(alert => alert.AlertId).ToList();

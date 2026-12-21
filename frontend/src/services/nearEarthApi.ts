@@ -5,6 +5,7 @@ export const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:5272")
 
 export interface EmailAlertSettings {
   email: string;
+  emailEnabled?: boolean;
   language: "pl" | "en";
   enableVeryClose: boolean;
   enableLargeObject: boolean;
@@ -73,7 +74,24 @@ export interface AlertSubscription {
   checkIntervalMinutes: number;
   nextCheckAtUtc?: string | null;
   passReminders?: SatellitePassReminder[];
+  pushEnabled?: boolean;
+  smsEnabled?: boolean;
+  smsPhoneMasked?: string | null;
+  smsVerificationPending?: boolean;
+  channelHistory?: ChannelDelivery[];
 }
+
+export type RemoteChannel = "push" | "sms";
+export interface ChannelDelivery {
+  channel: RemoteChannel;
+  status: string;
+  atUtc: string;
+  alertCount: number;
+  message: string;
+}
+export interface ChannelCapabilities { pushPublicKey: string | null; smsConfigured: boolean }
+export interface ChannelSendResult { status: string; message: string }
+export interface BrowserPushRegistration { endpoint: string; p256dh: string; auth: string; applicationServerKey: string }
 
 export interface SatellitePassReminder {
   id: string;
@@ -81,7 +99,7 @@ export interface SatellitePassReminder {
   name: string;
   riseAtUtc: string;
   nextAttemptAtUtc: string;
-  status: "pending" | "sent" | "expired" | "cancelled";
+  status: "pending" | "sent" | "partial" | "expired" | "cancelled" | "failed" | "unknown";
   sentAtUtc?: string | null;
   lastError?: string | null;
 }
@@ -212,6 +230,44 @@ export async function getAlertSubscription(id: string): Promise<AlertSubscriptio
   const response = await fetch(`${API_URL}/api/alerts/subscriptions/${encodeURIComponent(id)}`);
   if (response.status === 404) return null;
   return readSubscriptionResponse(response);
+}
+
+export async function getChannelCapabilities(): Promise<ChannelCapabilities> {
+  const response = await fetch(`${API_URL}/api/alerts/channels/capabilities`);
+  if (!response.ok) throw new Error("Notification channels unavailable");
+  return response.json();
+}
+
+async function channelRequest(id: string, path: string, method: string, body?: unknown) {
+  const response = await fetch(`${API_URL}/api/alerts/subscriptions/${encodeURIComponent(id)}/channels/${path}`, {
+    method,
+    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(response.status === 429 ? "Notification request rate limit reached. Try again later." : error?.message ?? "Notification channel request failed");
+  }
+  return response;
+}
+
+export async function registerBrowserPush(id: string, registration: BrowserPushRegistration) {
+  await channelRequest(id, "push", "PUT", registration);
+}
+
+export async function disableRemoteChannel(id: string, channel: RemoteChannel) {
+  await channelRequest(id, channel, "DELETE");
+}
+
+export async function requestSmsVerification(id: string, phoneNumber: string, consent: boolean) {
+  await channelRequest(id, "sms/verify", "POST", { phoneNumber, consent });
+}
+
+export async function confirmSmsVerification(id: string, code: string) {
+  await channelRequest(id, "sms/confirm", "POST", { code });
+}
+
+export async function testRemoteChannel(id: string, channel: RemoteChannel): Promise<ChannelSendResult> {
+  return (await channelRequest(id, `${channel}/test`, "POST")).json();
 }
 
 export async function scheduleSatellitePass(id: string, noradId: number, name: string, rise: number): Promise<SatellitePassReminder> {

@@ -5,10 +5,11 @@ namespace NearEarth.Api.Services;
 
 public static class AlertSettingsValidation
 {
-    public static string? Normalize(EmailAlertSettings settings)
+    public static string? Normalize(EmailAlertSettings settings, bool requireEmail = true)
     {
         settings.Email = settings.Email?.Trim() ?? "";
-        if (!new EmailAddressAttribute().IsValid(settings.Email) || string.IsNullOrWhiteSpace(settings.Email))
+        if ((requireEmail || settings.EmailEnabled || settings.Email.Length > 0) &&
+            (!new EmailAddressAttribute().IsValid(settings.Email) || string.IsNullOrWhiteSpace(settings.Email)))
             return "A valid email address is required";
         if (settings.Language != "pl" && settings.Language != "en") settings.Language = "en";
         if (settings.Days < 1 || settings.Days > 30) return "Days must be between 1 and 30";
