@@ -12,6 +12,7 @@ import { topics } from './education-topics';
 import { EducationTopicCard } from "../components/education-topic-card";
 import { EducationSources } from "../components/education-sources";
 import { educationSources } from "./education-sources-data";
+import { SpaceWeatherEducation } from "./space-weather-education";
 import { SatelliteEducation } from "./satellite-education";
 import { SimulationLab } from "./simulation-lab";
 import { LabSlider } from "./simulation-controls";
@@ -48,10 +49,11 @@ export function Education({ lang, section }: { lang: Language; section: string }
     {glossary && <input className={inputClass} aria-label={tr(lang, "Search glossary", "Przeszukaj słownik")}
       placeholder={tr(lang, "Search terms", "Szukaj pojęć")} value={query}
       onChange={event => setParams(event.target.value ? { q: event.target.value } : {}, { replace: true })} />}
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{displayed.map(([category, en, pl, textEn, textPl, id]) => <EducationTopicCard key={id} lang={lang} id={id} label={glossary ? categoryDetails[category][lang] : undefined} title={tr(lang, en, pl)} description={tr(lang, textEn, textPl)} sourceLabel={tr(lang, "Reference", "Źródło")} source={category === "space-weather" ? "https://www.swpc.noaa.gov/phenomena" : category === "asteroids" ? "https://cneos.jpl.nasa.gov/" : "https://celestrak.org/columns/"} />)}</div>
+    <div className={"grid gap-4 sm:grid-cols-2 "+(section==="space-weather"?"xl:grid-cols-3":"xl:grid-cols-4")}>{displayed.map(([category, en, pl, textEn, textPl, id]) => <EducationTopicCard key={id} lang={lang} id={id} label={glossary ? categoryDetails[category][lang] : undefined} title={tr(lang, en, pl)} description={tr(lang, textEn, textPl)} sourceLabel={tr(lang, "Reference", "Źródło")} source={category === "space-weather" ? "https://www.swpc.noaa.gov/phenomena" : category === "asteroids" ? "https://cneos.jpl.nasa.gov/" : "https://celestrak.org/columns/"} />)}</div>
     {!displayed.length && <p role="status">{tr(lang, "No terms match.", "Brak pasujących pojęć.")}</p>}
     {section === "orbits" && <Link className={linkClass} to="/education/lab">{tr(lang, "Open the simulation lab", "Otwórz laboratorium")}</Link>}
     {section === "satellites" && <SatelliteEducation lang={lang}/>}
+    {section === "space-weather" && <SpaceWeatherEducation lang={lang}/>}
     <EducationSources lang={lang} {...educationSources(section,lang)}/>
   </div>;
 }

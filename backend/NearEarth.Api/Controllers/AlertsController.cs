@@ -1,4 +1,6 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using NearEarth.Api.Features;
 using NearEarth.Api.Models.Alerts;
 using NearEarth.Api.Services;
 
@@ -66,6 +68,49 @@ public class AlertsController : ControllerBase
         };
 
         return Ok(response);
+    }
+
+    [HttpPost("preview")]
+    [EnableRateLimiting("Monitoring")]
+    public async Task<IActionResult> Preview([FromBody] EmailAlertSettings settings, [FromServices] SpaceWeather weather, CancellationToken token)
+    {
+        // Preview validates rule values without requiring an email recipient.
+        settings.Email = "preview@example.invalid";
+        var error = AlertSettingsValidation.Normalize(settings);
+        if (error != null) return BadRequest(new { message = error });
+        var now = DateTimeOffset.UtcNow;
+        var alerts = new List<NeoAlert>();
+        var sources = new Dictionary<string, string>();
+        if (settings.HasAsteroidRules())
+        {
+            try
+            {
+                var date = TimeZoneInfo.ConvertTime(now, TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId)).ToString("yyyy-MM-dd");
+                var dashboard = await _dashboardService.GetDashboardRangeAsync(date, settings.Days, cancellationToken: token, allowArchivedFallback: true);
+                sources["NASA NeoWs"] = dashboard.Status;
+                alerts.AddRange(_alertEvaluationService.Evaluate(dashboard, settings, now));
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or System.Text.Json.JsonException) { sources["NASA NeoWs"] = "unavailable"; }
+        }
+        if (settings.MinimumKp is double threshold)
+        {
+            var snapshot = await weather.GetAsync("kp", token);
+            var observation = snapshot is { Status: "available", Data: not null } ? PlanetaryKpObservation.Latest(snapshot.Data.Value, now.UtcDateTime) : null;
+            sources["NOAA Kp"] = observation is null ? "unavailable" : "available";
+            if (observation is not null && observation.Kp >= threshold) alerts.Add(observation.CreateAlert(now.UtcDateTime));
+        }
+        if (settings.HasScaleRules())
+        {
+            var snapshot = await weather.GetAsync("scales", token);
+            foreach (var (scale, minimum) in new[] { ("R", settings.MinimumRadioBlackout), ("S", settings.MinimumSolarRadiation), ("G", settings.MinimumGeomagneticStorm) })
+            {
+                if (!minimum.HasValue) continue;
+                var observation = snapshot is { Status: "available", Data: not null } ? NoaaScaleObservation.Read(snapshot.Data.Value, scale, now.UtcDateTime) : null;
+                sources["NOAA " + scale] = observation is null ? "unavailable" : "available";
+                if (observation is not null && observation.Level >= minimum.Value) alerts.Add(observation.CreateAlert(now.UtcDateTime));
+            }
+        }
+        return Ok(new { alerts, sources });
     }
 
     [HttpGet("history")]

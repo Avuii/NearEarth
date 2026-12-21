@@ -31,6 +31,21 @@ public class AlertDeliveryTests
         Assert.Equal(1, handler.Calls);
     }
 
+    [Fact]
+    public async Task TestEmailUsesSavedRecipientAndProviderConfirmation()
+    {
+        var handler = new StubHandler(async request =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            Assert.Equal("viewer@example.com", body.RootElement.GetProperty("to")[0].GetString());
+            Assert.Contains("Test", body.RootElement.GetProperty("subject").GetString());
+            return Response(HttpStatusCode.OK, "{\"id\":\"test-confirmed\"}");
+        });
+        var result = await Sender(handler).SendTestAsync("viewer@example.com", "pl", CancellationToken.None);
+        Assert.True(result.Success);
+        Assert.StartsWith("test-", result.AlertId);
+        Assert.Equal(1, handler.Calls);
+    }
     [Theory]
     [InlineData(HttpStatusCode.Forbidden, "{\"message\":\"Recipient is not permitted\"}", "Recipient is not permitted")]
     [InlineData(HttpStatusCode.TooManyRequests, "rate limited", "HTTP 429")]

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
-import { Activity, Languages, BookOpen, Satellite, Sun, Orbit, LibraryBig, FlaskConical, Gauge, Magnet, Sparkles, CloudSun, CalendarDays, Trash2, Crosshair, List } from "lucide-react";
+import { Bell, Settings, Mail, History, Radio, Activity, Languages, BookOpen, Satellite, Sun, Orbit, LibraryBig, FlaskConical, Gauge, Magnet, Sparkles, CloudSun, CalendarDays, Trash2, Crosshair, List } from "lucide-react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import logo from "./assets/logo.png";
 import { StarfieldBackground } from "./components/starfield-background";
@@ -12,9 +12,10 @@ import { linkClass, LoadState, PageTitle, tr } from "./features/shared";
 import { type WatchedSatellite } from "./features/satellite-api";
 import { moduleLinks } from "./features/navigation";
 import { SatelliteWatchlist } from "./features/satellite-watchlist";
-import { MonitoringAlertCount, MonitoringAlerts } from "./features/monitoring-alerts";
+import { NotificationDropdown, MonitoringAlerts } from "./features/monitoring-alerts";
 
 const satelliteTabIcons = { "": Gauge, catalog: List, tracker: Orbit, iss: Satellite, passes: CalendarDays, debris: Trash2, conjunctions: Crosshair };
+const alertTabIcons = { "": Bell, rules: Settings, subscriptions: Mail, history: History, "space-weather": Radio };
 const weatherTabIcons = { "": Gauge, solar: Sun, geomagnetic: Magnet, aurora: Sparkles, atmosphere: CloudSun };
 const educationTabIcons = { "": BookOpen, satellites: Satellite, "space-weather": Sun, orbits: Orbit, glossary: LibraryBig, lab: FlaskConical };
 
@@ -151,7 +152,7 @@ export default function App() {
         if (section === "space-weather") content = <WeatherWarnings lang={lang} />;
         else if (!section || ["rules", "subscriptions", "history"].includes(section))
           content = <div className="space-y-5">
-            {section !== "subscriptions" && <MonitoringAlerts lang={lang} section={section} />}
+            {section === "rules" && <MonitoringAlerts lang={lang} section={section} />}
             <AlertsPage lang={lang} section={section} />
           </div>;
         break;
@@ -179,7 +180,7 @@ export default function App() {
               className="col-span-full row-start-2 grid grid-cols-4 gap-1 rounded-xl border border-border bg-secondary/50 p-1 sm:grid-cols-7 2xl:col-span-1 2xl:col-start-2 2xl:row-start-1 2xl:flex">
               {moduleLinks.map(({ id, en, pl }) => <NavLink key={id} to={"/" + id} end={!id}
                 className="flex min-h-9 items-center justify-center rounded-lg px-1 py-1 text-center text-xs leading-tight text-muted-foreground hover:bg-secondary hover:text-foreground aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground md:px-2 md:text-sm">
-                {tr(lang, en, pl)}{id === "alerts" && <MonitoringAlertCount lang={lang} />}
+                {tr(lang, en, pl)}
               </NavLink>)}
             </nav>
             <div className="col-span-full row-start-3 min-w-0 md:col-span-1 md:col-start-2 md:row-start-1 2xl:col-start-3">
@@ -194,6 +195,7 @@ export default function App() {
                   </time> : tr(lang, "Not synced yet", "Brak synchronizacji")}
                 </Badge>
               </div>
+              <NotificationDropdown lang={lang}/>
               <Button variant="outline" size="sm" onClick={() => setLang(lang === "en" ? "pl" : "en")}
                 aria-label={tr(lang, "Switch to Polish", "Przełącz na angielski")}>
                 <Languages className="size-4" />{lang.toUpperCase()}
@@ -203,11 +205,11 @@ export default function App() {
         </header>
         <main className="relative z-10 mx-auto w-full max-w-7xl flex-1 px-3 py-5 sm:px-5 sm:py-8 lg:px-8">
           {validModule && validModule.tabs.length > 0 && <nav aria-label={tr(lang, "Module navigation", "Nawigacja modułu")}
-            className={(module === "education" || module === "space-weather" || module === "satellites") ? "mb-6 flex flex-wrap gap-1 rounded-2xl border border-white/10 bg-white/[0.025] p-1" : "mb-6 flex flex-wrap gap-2 border-b border-border pb-3"}>
+            className={(module === "education" || module === "space-weather" || module === "satellites" || module === "alerts") ? "mb-6 flex flex-wrap gap-1 rounded-2xl border border-white/10 bg-white/[0.025] p-1" : "mb-6 flex flex-wrap gap-2 border-b border-border pb-3"}>
             {validModule.tabs.map(([path, en, pl]) => {
-              const Icon = module === "education" ? educationTabIcons[path as keyof typeof educationTabIcons] : module === "space-weather" ? weatherTabIcons[path as keyof typeof weatherTabIcons] : module === "satellites" ? satelliteTabIcons[path as keyof typeof satelliteTabIcons] : undefined;
+              const Icon = module === "education" ? educationTabIcons[path as keyof typeof educationTabIcons] : module === "space-weather" ? weatherTabIcons[path as keyof typeof weatherTabIcons] : module === "satellites" ? satelliteTabIcons[path as keyof typeof satelliteTabIcons] : module === "alerts" ? alertTabIcons[path as keyof typeof alertTabIcons] : undefined;
               return <NavLink key={path} to={"/" + module + (path ? "/" + path : "")} end
-                className={(module === "education" || module === "space-weather" || module === "satellites") ? "flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium text-muted-foreground transition hover:bg-white/[0.06] hover:text-foreground aria-[current=page]:bg-cyan-300 aria-[current=page]:text-slate-950" : "rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground aria-[current=page]:bg-secondary aria-[current=page]:text-cyan-300"}>
+                className={(module === "education" || module === "space-weather" || module === "satellites" || module === "alerts") ? "flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium text-muted-foreground transition hover:bg-white/[0.06] hover:text-foreground aria-[current=page]:bg-cyan-300 aria-[current=page]:text-slate-950" : "rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground aria-[current=page]:bg-secondary aria-[current=page]:text-cyan-300"}>
                 {Icon && <Icon className="h-4 w-4" aria-hidden="true"/>}{tr(lang, en, pl)}
               </NavLink>;
             })}

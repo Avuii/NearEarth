@@ -71,6 +71,7 @@ export interface AlertSubscription {
   lastSentAtUtc: string | null;
   lastError: string | null;
   checkIntervalMinutes: number;
+  nextCheckAtUtc?: string | null;
 }
 
 export async function getDashboardData(startDate?: string, endDate?: string, forceRefresh = false, allowArchivedFallback = false) {
@@ -200,8 +201,8 @@ export async function getAlertSubscription(id: string): Promise<AlertSubscriptio
   return readSubscriptionResponse(response);
 }
 
-export async function saveAlertSubscription(settings: EmailAlertSettings, id?: string): Promise<AlertSubscription> {
-  const response = await fetch(`${API_URL}/api/alerts/subscriptions${id ? `/${encodeURIComponent(id)}` : ""}`, {
+export async function saveAlertSubscription(settings: EmailAlertSettings, id?: string, enabled = true): Promise<AlertSubscription> {
+  const response = await fetch(`${API_URL}/api/alerts/subscriptions${id ? `/${encodeURIComponent(id)}` : ""}?enabled=${enabled}`, {
     method: id ? "PUT" : "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(settings),
@@ -219,5 +220,16 @@ async function readSubscriptionResponse(response: Response): Promise<AlertSubscr
     const error = await response.json().catch(() => null);
     throw new Error(error?.message || "Could not save automatic email alerts");
   }
+  return response.json();
+}
+
+export async function previewAlertRules(settings: EmailAlertSettings): Promise<{alerts: NeoAlert[]; sources: Record<string,string>}> {
+  const response = await fetch(API_URL + "/api/alerts/preview", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(settings)});
+  if(!response.ok) throw new Error("Could not preview rules");
+  return response.json();
+}
+export async function sendTestAlert(id:string):Promise<NotificationResult> {
+  const response=await fetch(API_URL+"/api/alerts/subscriptions/"+encodeURIComponent(id)+"/test",{method:"POST"});
+  if(!response.ok)throw new Error(response.status===429?"Test email rate limit exceeded":"Test email failed");
   return response.json();
 }

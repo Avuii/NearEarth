@@ -227,11 +227,14 @@ test("responsive navigation, source errors, catalog search, watchlist, localizat
     await page.reload();
     assert.equal(await page.getByRole("spinbutton", { name: "Minimum estimated Kp" }).inputValue(), "5");
     await page.getByRole("button", { name: "Cancel", exact: true }).first().waitFor();
-    await page.getByLabel("Recipient email address").fill("viewer@example.org");
+
     await page.getByLabel("Kp threshold for scheduled email").fill("6.33");
     await page.getByLabel("Radio blackouts (R)").selectOption("3");
     await page.getByLabel("Alert minimum speed (km/s)").fill("15");
     await page.getByLabel("Alert for approach within days").fill("3");
+    await page.getByRole("button", { name: "Save email rules" }).click();
+    await page.goto(origin + "/#/alerts/subscriptions");
+    await page.getByLabel("Recipient email address").fill("viewer@example.org");
     await page.getByRole("button", { name: "Save and enable automatic alerts" }).click();
     await page.getByRole("button", { name: "Save rule changes" }).waitFor();
     assert.equal(submittedKp, 6.33);

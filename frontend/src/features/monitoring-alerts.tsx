@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
+import { Bell, Satellite, Sun, Telescope, CheckCheck } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { Language } from "../lib/i18n";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { formatUtc, inputClass, linkClass, monitoringApi, panelClass, parseUtc, tr, type Snapshot } from "./shared";
 
-type AlertCategory = "pass" | "kp";
+type AlertCategory = "pass" | "kp" | "asteroid";
+export type AsteroidNotice = {id:string; objectId:string; title:string; titlePL:string; description:string; descriptionPL:string; high:boolean; time:string};
 type Reminder = { id: string; name: string; objectId: number; group: string; rise: number };
-type Notice = { id: string; category: AlertCategory; at: number; read: boolean; reminder?: Reminder; kp?: number; epoch?: string };
+type Notice = { id: string; category: AlertCategory; at: number; read: boolean; reminder?: Reminder; kp?: number; epoch?: string; asteroid?:AsteroidNotice };
 type Preferences = { minimumKp: number | null; reminders: Reminder[]; notices: Notice[] };
 const storageKey = "nearearth-monitoring-alerts";
 const changeEvent = "nearearth:monitoring-alerts";
@@ -26,7 +28,7 @@ function edit(update: (state: Preferences) => Preferences) {
   window.dispatchEvent(new Event(changeEvent));
 }
 
-function usePreferences() {
+export function usePreferences() {
   const [snapshot, setSnapshot] = useState(current);
   useEffect(() => {
     const change = () => setSnapshot(current);
@@ -43,6 +45,23 @@ export function addPassReminder(reminder: Omit<Reminder, "id">) {
     ? state : { ...state, reminders: [...state.reminders, { ...reminder, id }].slice(-100) });
 }
 
+export function publishAsteroidNotices(matches:AsteroidNotice[]) {
+  edit(state=>{const known=new Set(state.notices.map(item=>item.id));const fresh=matches.filter(item=>!known.has(item.id)).map(asteroid=>({id:asteroid.id,category:"asteroid" as const,at:Date.now(),read:false,asteroid}));return fresh.length?{...state,notices:[...fresh,...state.notices].slice(0,100)}:state;});
+}
+function markRead(id?:string) {edit(state=>({...state,notices:state.notices.map(item=>!id||item.id===id?{...item,read:true}:item)}));}
+function NoticeCard({notice,lang}:{notice:Notice;lang:Language}) {
+  const t=(en:string,pl:string)=>tr(lang,en,pl);const Icon=notice.category==="asteroid"?Telescope:notice.category==="pass"?Satellite:Sun;
+  const title=notice.asteroid?t(notice.asteroid.title,notice.asteroid.titlePL):notice.reminder?t("Predicted pass","Prognozowany przelot")+" · "+notice.reminder.name:t("Estimated Kp threshold reached","Osiągnięto próg szacowanego Kp");
+  const description=notice.asteroid?t(notice.asteroid.description,notice.asteroid.descriptionPL):notice.reminder?formatUtc(notice.reminder.rise):"Kp "+notice.kp+" · "+(notice.epoch?formatUtc(parseUtc(notice.epoch)):"");
+  const to=notice.asteroid?"/asteroids/object/"+encodeURIComponent(notice.asteroid.objectId):notice.reminder?"/satellites/passes?id="+notice.reminder.objectId+"&group="+encodeURIComponent(notice.reminder.group):"/space-weather/geomagnetic";
+  return <article className={"notification-row"+(!notice.read?" notification-unread":"")}><span className="overview-card-icon"><Icon className="size-4"/></span><div className="min-w-0 flex-1"><div className="flex flex-wrap gap-2 items-center"><Link to={to} className="font-semibold hover:text-cyan-300" onClick={()=>markRead(notice.id)}>{title}</Link>{notice.asteroid?.high&&<span className="explorer-pill text-amber-300">{t("Rule priority","Priorytet reguły")}</span>}</div><p className="text-sm text-muted-foreground">{description}</p><p className="text-xs text-muted-foreground">{notice.category==="asteroid"?"NASA NeoWs":notice.category==="pass"?"CelesTrak GP / SGP4":"NOAA SWPC"} · {formatUtc(notice.at)} {notice.read?" · "+t("Read","Przeczytane"):""}</p></div>{!notice.read&&<Button size="sm" variant="outline" onClick={()=>markRead(notice.id)}>{t("Mark read","Oznacz przeczytane")}</Button>}</article>;
+}
+export function NotificationFeed({lang,compact=false}:{lang:Language;compact?:boolean}) {
+  const state=usePreferences();const [filter,setFilter]=useState("all");const [page,setPage]=useState(1);const t=(en:string,pl:string)=>tr(lang,en,pl);
+  const items=state.notices.filter(item=>filter==="all"||filter==="unread"&&!item.read||filter===item.category);const size=compact?5:10;const pages=Math.max(1,Math.ceil(items.length/size));const currentPage=Math.min(page,pages);
+  return <Card className="solar-panel"><div className="flex items-center justify-between gap-2"><h2 className="font-semibold">{t("Notifications","Powiadomienia")}</h2><button className="lab-view-button" disabled={!state.notices.some(item=>!item.read)} onClick={()=>markRead()}><CheckCheck className="size-4"/>{t("Mark all read","Oznacz wszystkie")}</button></div>{!compact&&<div className="explorer-tabs">{[["all","All","Wszystkie"],["unread","Unread","Nieprzeczytane"],["asteroid","Asteroids","Asteroidy"],["pass","Satellites","Satelity"],["kp","Space weather","Pogoda kosmiczna"]].map(([id,en,pl])=><button key={id} aria-pressed={filter===id} onClick={()=>{setFilter(id);setPage(1)}}>{t(en,pl)}</button>)}</div>}{items.length?items.slice((currentPage-1)*size,currentPage*size).map(notice=><NoticeCard key={notice.id} notice={notice} lang={lang}/>):<p className="solar-empty" role="status">{t("No notifications in this view.","Brak powiadomień w tym widoku.")}</p>}{!compact&&pages>1&&<div className="flex justify-end gap-2"><button className="lab-view-button" disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>←</button><span>{currentPage}/{pages}</span><button className="lab-view-button" disabled={currentPage>=pages} onClick={()=>setPage(currentPage+1)}>→</button></div>}</Card>;
+}
+export function NotificationDropdown({lang}:{lang:Language}) {const [open,setOpen]=useState(false);const t=(en:string,pl:string)=>tr(lang,en,pl);return <div className="relative"><button type="button" className="lab-view-button" aria-label={t("Notifications","Powiadomienia")} aria-expanded={open} onClick={()=>setOpen(value=>!value)}><Bell className="size-4"/><MonitoringAlertCount lang={lang}/></button>{open&&<div className="notification-dropdown" onKeyDown={event=>{if(event.key==="Escape")setOpen(false)}}><NotificationFeed lang={lang} compact/><Link className="overview-action" onClick={()=>setOpen(false)} to="/alerts">{t("Open notification center","Otwórz centrum alertów")}</Link></div>}</div>}
 export function MonitoringAlertCount({ lang }: { lang: Language }) {
   const state = usePreferences();
   const count = state.notices.filter(item => !item.read).length;
@@ -71,7 +90,7 @@ async function processWeather() {
   nextWeatherCheck = now + 5 * 60000;
   try {
     const source = await monitoringApi<Snapshot<{ time_tag: string; Kp: number }[]>>("space-weather/kp");
-    const latest = source.data.at(-1);
+    const latest = [...source.data].sort((a,b)=>parseUtc(a.time_tag)-parseUtc(b.time_tag)).at(-1);
     if (source.status !== "available" || !latest || !Number.isFinite(latest.Kp)) return;
     const age = now - parseUtc(latest.time_tag);
     if (!Number.isFinite(age) || age < 0 || age > 6 * 3600000) return;
@@ -96,8 +115,9 @@ export function MonitoringAlerts({ lang, section }: { lang: Language; section?: 
   }, [section]);
   if (section === undefined) return null;
   const rules = section === "rules";
-  const history = section === "history";
-  const [unread, known] = [state.notices.filter(item => !item.read), state.notices];
+
+
+  if(!rules)return <NotificationFeed lang={lang}/>;
 
   return <Card className={panelClass}>
     <h2 className="text-lg font-semibold">{rules ? tr(lang, "In-app rules", "Reguły w aplikacji")
@@ -130,24 +150,5 @@ export function MonitoringAlerts({ lang, section }: { lang: Language; section?: 
       </li>)}</ul> : <Link className={linkClass + " text-sm"} to="/satellites/passes">
         {tr(lang, "Plan an observation", "Zaplanuj obserwację")}</Link>}
     </div>}
-    {!rules && <>
-      {!(history ? known : unread).length && <p role="status" className="text-sm">
-        {history ? tr(lang, "No in-app history.", "Brak historii w aplikacji.") : tr(lang, "No unread notifications.", "Brak nieprzeczytanych powiadomień.")}</p>}
-      <ul className="divide-y divide-border">{(history ? known : unread).map(notice => <li key={notice.id}
-        className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-        <div>{notice.reminder ? <Link className={linkClass}
-          to={`/satellites/object/${notice.reminder.objectId}?group=${encodeURIComponent(notice.reminder.group)}`}>
-          {tr(lang, "Predicted pass", "Prognozowany przelot")} · {notice.reminder.name} · {formatUtc(notice.reminder.rise)}
-        </Link> : <Link className={linkClass} to="/space-weather/geomagnetic">
-          {tr(lang, "Estimated Kp threshold reached", "Osiągnięto próg szacowanego Kp")} · {notice.kp} · NOAA SWPC
-          {notice.epoch && " · " + formatUtc(parseUtc(notice.epoch))}
-        </Link>}
-          <p className="text-xs text-muted-foreground">{formatUtc(notice.at)}</p>
-        </div>
-        {!notice.read && <Button size="sm" variant="outline" onClick={() => edit(previous => ({ ...previous,
-          notices: previous.notices.map(row => row.id === notice.id ? { ...row, read: true } : row) }))}>
-          {tr(lang, "Mark read", "Oznacz jako przeczytane")}</Button>}
-      </li>)}</ul>
-    </>}
   </Card>;
 }

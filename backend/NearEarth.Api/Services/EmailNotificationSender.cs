@@ -18,6 +18,12 @@ public class EmailNotificationSender
         _configuration = configuration;
     }
 
+    public Task<NotificationResult> SendTestAsync(string email, string language, CancellationToken token)
+    {
+        var text = language == "pl" ? "To test konfiguracji powiadomień NearEarth." : "This is a NearEarth notification configuration test.";
+        return SendMessageAsync("test-" + Guid.NewGuid(), email, language, "NearEarth · Test", text, "<p>" + text + "</p>", token);
+    }
+
     public Task<NotificationResult> SendAsync(NeoAlert alert, string toEmail, string language, CancellationToken cancellationToken = default)
         => SendMessageAsync(alert.AlertId, toEmail, language, BuildSubject(alert, language),
             BuildTextBody(alert, language), BuildHtmlBody(alert, language), cancellationToken);

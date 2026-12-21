@@ -47,7 +47,7 @@ public class AlertSubscriptionStore
         }
     }
 
-    public AlertSubscription? Save(Guid? id, EmailAlertSettings settings)
+    public AlertSubscription? Save(Guid? id, EmailAlertSettings settings, bool enabled = true)
     {
         lock (_lock)
         {
@@ -68,7 +68,7 @@ public class AlertSubscriptionStore
             }
             subscription.Settings = AlertStorage.Copy(settings);
             subscription.Settings.StartDate = null;
-            subscription.Enabled = true;
+            subscription.Enabled = enabled;
             subscription.UpdatedAtUtc = DateTime.UtcNow;
             Commit(next);
             SignalChange();
@@ -127,7 +127,7 @@ public class AlertSubscriptionStore
         }
     }
 
-    private static DateTime NextCheckAt(AlertSubscription subscription, DateTime nowUtc, TimeSpan retryInterval)
+    internal static DateTime NextCheckAt(AlertSubscription subscription, DateTime nowUtc, TimeSpan retryInterval)
     {
         var settings = subscription.Settings;
         var zone = TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId);

@@ -72,7 +72,7 @@ public class DashboardService
         return BuildDashboardResponse(startDate, endDate, objects, feed.SyncedAtUtc);
     }
 
-    public async Task<DashboardResponse> GetDashboardRangeAsync(string startDate, int days, bool forceRefresh = false, CancellationToken cancellationToken = default)
+    public async Task<DashboardResponse> GetDashboardRangeAsync(string startDate, int days, bool forceRefresh = false, CancellationToken cancellationToken = default, bool allowArchivedFallback = false)
     {
         var start = DateTime.Parse(startDate, CultureInfo.InvariantCulture);
         var end = start.AddDays(days - 1);
@@ -95,7 +95,7 @@ public class DashboardService
             var chunkStart = currentStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             var chunkEnd = currentEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-            var chunk = await GetDashboardAsync(chunkStart, chunkEnd, forceRefresh, cancellationToken);
+            var chunk = await GetDashboardAsync(chunkStart, chunkEnd, forceRefresh, cancellationToken, allowArchivedFallback);
 
             allObjects.AddRange(chunk.Objects);
             stale |= chunk.Status == "stale";

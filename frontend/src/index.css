@@ -523,3 +523,7 @@ textarea {
 .asteroid-compact-details .text-lg{font-size:.95rem;}
 .solar-heading-art{width:78px;flex-shrink:0;}
 @media(max-width:600px){.asteroid-compact-details{max-height:42%;}}
+.notification-row{display:flex;gap:.7rem;align-items:flex-start;padding:.75rem;border:1px solid #263d50;border-radius:.75rem;background:rgb(10 19 29 / .55);}
+.notification-unread{border-left:3px solid #67e8f9;}
+.notification-dropdown{position:absolute;right:0;top:calc(100% + .5rem);width:min(28rem,90vw);max-height:70dvh;overflow:auto;background:#08121e;border:1px solid #29475c;border-radius:1rem;padding:.5rem;z-index:90;box-shadow:0 12px 30px #000b;}
+@media(max-width:600px){.notification-dropdown{position:fixed;top:4.5rem;right:.4rem;width:calc(100vw - .8rem);}.notification-row{flex-wrap:wrap;}}

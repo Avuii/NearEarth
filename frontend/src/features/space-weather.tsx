@@ -168,30 +168,38 @@ function SolarWind({ lang, product, compact = false }: { lang: Language; product
 export function WeatherWarnings({ lang }: { lang: Language }) {
   const load = useWeather<Row[]>("warnings");
   const [onlyActive, setOnlyActive] = useState(false);
+  const [page, setPage] = useState(1);
   if (!load.data) return <LoadState lang={lang} {...load} />;
-  const currentTime = Date.now();
+  const now = Date.now();
   const rows = load.data.data.map(row => {
-    const period = String(row.message ?? "").match(/Valid (?:To|Until):\s*(\d{4} [A-Za-z]{3} \d{1,2}) (\d{2})(\d{2}) UTC/i);
+    const message = String(row.message ?? "");
+    const period = message.match(/Valid (?:To|Until):\s*(\d{4} [A-Za-z]{3} \d{1,2}) (\d{2})(\d{2}) UTC/i);
     const expires = period ? Date.parse(period[1] + " " + period[2] + ":" + period[3] + " UTC") : NaN;
-    return { row, expires };
-  }).filter(({ expires }) => !onlyActive || expires > currentTime)
-    .sort((a, b) => timeOf(b.row.issue_datetime) - timeOf(a.row.issue_datetime)).slice(0, 12);
+    const headline = message.match(/^(?:(?:EXTENDED |CONTINUED )?WARNING|ALERT|WATCH|SUMMARY|ADVISORY):\s*(.+)$/im);
+    const type = headline?.[0].split(":")[0] ?? "Information";
+    const title = headline?.[1] ?? String(row.product_id ?? "NOAA SWPC");
+    return { row, expires, type, title, message };
+  }).filter(({ expires }) => !onlyActive || expires > now)
+    .sort((a, b) => timeOf(b.row.issue_datetime) - timeOf(a.row.issue_datetime));
+  const pages = Math.max(1, Math.ceil(rows.length / 10));
+  const currentPage = Math.min(page, pages);
   return <Card className={panelClass}>
     <h2 className="text-lg font-semibold">{tr(lang, "Recent official bulletins", "Ostatnie oficjalne komunikaty")}</h2>
     <label className="text-sm text-muted-foreground"><input type="checkbox" checked={onlyActive}
-      onChange={event => setOnlyActive(event.target.checked)} /> {tr(lang, "Only bulletins with a current published validity end",
-        "Tylko komunikaty z aktualnym opublikowanym terminem ważności")}</label>
-    {!rows.length && <p>{tr(lang, "No bulletins returned.", "Brak komunikatów.")}</p>}
-    {rows.map(({ row, expires }, index) => <details key={index} className="rounded-md border border-border p-2 text-sm">
-      <summary className="cursor-pointer">{row.product_id} · {String(row.issue_datetime)} UTC
-        {expires > currentTime && <span className="ml-2 text-amber-300">{tr(lang, "Valid until", "Ważny do")} {formatUtc(expires)}</span>}
+      onChange={event => { setOnlyActive(event.target.checked); setPage(1); }} /> {tr(lang, "Only bulletins with a current published validity end", "Tylko komunikaty z aktualnym opublikowanym terminem ważności")}</label>
+    {!rows.length && <p className="solar-empty">{tr(lang, "No matching bulletins.", "Brak pasujących komunikatów.")}</p>}
+    {rows.slice((currentPage - 1) * 10, currentPage * 10).map(({ row, expires, type, title, message }, index) => <details key={String(row.product_id) + String(row.issue_datetime) + index} className="notification-row block">
+      <summary className="cursor-pointer"><span className="explorer-pill text-cyan-300">{type}</span> <span className="font-semibold">{title}</span>
+        <p className="mt-2 text-xs text-muted-foreground">NOAA SWPC · {row.product_id} · {formatUtc(timeOf(row.issue_datetime))}</p>
+        {Number.isFinite(expires) && <span className="text-xs text-muted-foreground">{tr(lang, "Valid until", "Ważny do")} {formatUtc(expires)}</span>}
       </summary>
-      <p className="mt-2 whitespace-pre-wrap break-words text-muted-foreground">{row.message}</p>
+      <p className="mt-2 whitespace-pre-wrap break-words text-sm text-muted-foreground">{message}</p>
+      <a className={linkClass} href="https://www.spaceweather.gov/products/alerts-watches-and-warnings" target="_blank" rel="noreferrer">{tr(lang, "Official NOAA source", "Oficjalne źródło NOAA")}</a>
     </details>)}
+    {pages > 1 && <div className="flex items-center justify-end gap-3"><button className="lab-view-button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>←</button><span>{currentPage}/{pages}</span><button className="lab-view-button" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)}>→</button></div>}
     <ProductState lang={lang} source={load.data} />
   </Card>;
 }
-
 export function weatherEventTime(row: Row) {
   return timeOf(row.beginTime ?? row.startTime ?? row.eventTime ?? row.peakTime ?? row.modelCompletionTime);
 }
